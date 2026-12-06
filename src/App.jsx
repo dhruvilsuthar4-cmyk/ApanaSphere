@@ -5,6 +5,9 @@ import {
   MapPin, Menu, MessageCircle, Plus, Search, Send, Settings, ShieldCheck,
   Sparkles, Star, Users, Wrench, X
 } from "lucide-react";
+import ProfileSettings from "./components/profile/ProfileSettings";
+import SavedPosts from "./components/profile/SavedPosts";
+import BookmarkButton from "./components/profile/BookmarkButton";
 
 const STORAGE = {
   users: "mic_users_v1",
@@ -83,6 +86,24 @@ export default function App() {
   }, [toast]);
 
   const currentUser = session ? users.find(user => user.id === session.userId) : null;
+  function handleProfileUpdate(updatedProfile) {
+  setUsers(prev =>
+    prev.map(item =>
+      item.id === currentUser.id
+        ? {
+            ...item,
+            ...updatedProfile,
+            name: updatedProfile.fullName || updatedProfile.name || item.name,
+            email: updatedProfile.email || item.email,
+            city: updatedProfile.location || updatedProfile.city || item.city,
+            photo: Object.prototype.hasOwnProperty.call(updatedProfile, "photo")
+              ? updatedProfile.photo
+              : item.photo || ""
+          }
+        : item
+    )
+  );
+}
   useEffect(() => { if (currentUser?.role === "admin" && page === "Community") setPage("Overview"); }, [currentUser?.role, page]);
   const isAdmin = currentUser?.role === "admin";
   const isProvider = currentUser?.role === "services";
@@ -202,18 +223,63 @@ export default function App() {
           <div className="topbar-tools">
             {page === "Discover work & services" && <label className="top-search"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search services, people, city..."/></label>}
             <button className="icon-button notification-button" onClick={() => notify("You're all caught up.")} aria-label="Notifications"><Bell size={19}/><i/></button>
-            <button className="header-profile" onClick={() => navigate("Profile")} title={currentUser.name}><span className="avatar avatar-top">{initials(currentUser.name)}</span><span>{currentUser.name.split(" ")[0]}</span></button>
+            <button
+  className="header-profile"
+  onClick={() => navigate("Profile")}
+  title={currentUser.name}
+>
+  <span className="avatar avatar-top">
+    {currentUser.photo ? (
+      <img
+        src={currentUser.photo}
+        alt="Profile"
+        style={{
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+          borderRadius: "50%"
+        }}
+      />
+    ) : (
+      initials(currentUser.name)
+    )}
+  </span>
+
+  <span>{currentUser.name.split(" ")[0]}</span>
+</button>
             <button className="icon-button signout-button" onClick={logout} aria-label="Sign out" title="Sign out"><LogOut size={18}/></button>
           </div>
         </header>
 
         <div className="page-content">
           {page === "Overview" && <Overview user={currentUser} users={users} provider={isProvider} admin={isAdmin} posts={posts} services={services} bookings={bookings} onNavigate={navigate} onPost={() => setShowPost(true)} onList={() => setShowService(true)} onBook={requestBooking}/>}
-          {page === "Community" && <Community posts={posts} onLike={toggleLike} onPost={() => setShowPost(true)} user={currentUser} openComments={openComments} setOpenComments={setOpenComments} commentDrafts={commentDrafts} setCommentDrafts={setCommentDrafts} onComment={addComment}/>}
+          {page === "Community" && (
+  <Community
+    posts={posts}
+    onLike={toggleLike}
+    onPost={() => setShowPost(true)}
+    user={currentUser}
+    currentUserId={currentUser.id || currentUser.email}
+    openComments={openComments}
+    setOpenComments={setOpenComments}
+    commentDrafts={commentDrafts}
+    setCommentDrafts={setCommentDrafts}
+    onComment={addComment}
+  />
+)}
           {page === "Discover work & services" && <ServicesPage services={visibleServices} category={category} setCategory={setCategory} search={search} setSearch={setSearch} onBook={requestBooking} provider={isProvider} onList={() => setShowService(true)}/>}
           {page === "My work listings" && <MyListings services={services.filter(item => item.provider === currentUser.name)} onAdd={() => setShowService(true)} onRemove={id => { setServices(prev => prev.filter(item => item.id !== id)); notify("Listing removed."); }}/>}
           {page === "My bookings" && <Bookings bookings={bookings.filter(item => isAdmin || item.customerEmail === currentUser.email || item.provider === currentUser.name)} admin={isAdmin} provider={isProvider} onUpdate={updateBooking}/>}
-          {page === "Profile" && <ProfilePage user={currentUser} posts={posts.filter(item => item.author === currentUser.name)} bookings={bookings.filter(item => item.customerEmail === currentUser.email)}/>}
+          {page === "Profile" && (
+  <ProfilePage
+    user={currentUser}
+    posts={posts.filter(item => item.author === currentUser.name)}
+    bookings={bookings.filter(item => item.customerEmail === currentUser.email)}
+    currentUserId={currentUser.id || currentUser.email}
+onProfileUpdate={handleProfileUpdate}
+   
+  />
+)}
           {page === "User management" && <UserManagement users={users} onRole={(id, role) => { setUsers(prev => prev.map(item => item.id === id ? { ...item, role } : item)); notify("User role updated."); }} />}
           {page === "Work moderation" && <ServiceModeration services={services} onStatus={(id, status) => { setServices(prev => prev.map(item => item.id === id ? { ...item, status } : item)); notify(`Listing ${status}.`); }}/>}
           {page === "Bookings" && <Bookings bookings={bookings} admin provider onUpdate={updateBooking}/>}
@@ -293,8 +359,19 @@ function Metric({ icon: Icon, label, value, note }) {
 function ActionCard({ icon: Icon, title, text, onClick }) {
   return <button className="action-card" onClick={onClick}><span className="action-icon"><Icon size={20}/></span><span className="action-copy"><strong>{title}</strong><small>{text}</small></span><ArrowRight size={17} className="action-arrow"/></button>;
 }
-function Community({ posts, onLike, onPost, user, openComments, setOpenComments, commentDrafts, setCommentDrafts, onComment }) {
-  return <div className="community-layout"><div className="community-main"><div className="community-intro"><div><span className="eyebrow">APANASPHERE COMMUNITY</span><h2>Share your world</h2><p>Moments, ideas and opportunities from your community.</p></div><button className="primary-button" onClick={onPost}><Plus size={17}/> Create post</button></div><div className="composer-card"><div className="avatar">{initials(user.name)}</div><button onClick={onPost}>What's happening, {user.name.split(" ")[0]}?</button><button className="composer-photo" onClick={onPost}><Plus size={16}/> Photo</button></div>{posts.map(post => <article className="post-card" key={post.id}><div className="post-author"><div className="avatar">{initials(post.author)}</div><div><strong>{post.author}</strong><span>{post.role} · {post.city || "ApanaSphere community"}</span></div><button className="icon-button post-more" aria-label="More options"><span>···</span></button></div>{post.text && <p>{post.text}</p>}{post.image && <img className="post-photo" src={post.image} alt="Community post"/>}<div className="post-meta"><span>{post.likes} likes</span><span>{(post.comments || []).length} comments</span></div><div className="post-actions"><button onClick={() => onLike(post.id)} className={post.liked ? "liked" : ""}><Heart size={18} fill={post.liked ? "currentColor" : "none"}/>Like</button><button onClick={() => setOpenComments(prev => ({...prev, [post.id]: !prev[post.id]}))}><MessageCircle size={18}/>Comment</button><button onClick={() => { navigator.clipboard?.writeText(window.location.href); }}><Send size={17}/>Share</button><button onClick={() => navigator.clipboard?.writeText(post.text || "ApanaSphere community post")}><Bookmark size={18}/>Save</button></div>{openComments[post.id] && <div className="comments-panel">{(post.comments || []).map(comment => <div className="comment-item" key={comment.id}><strong>{comment.author}</strong><span>{comment.text}</span></div>)}<form onSubmit={event => onComment(post.id, event)} className="comment-form"><input value={commentDrafts[post.id] || ""} onChange={event => setCommentDrafts(prev => ({...prev, [post.id]: event.target.value}))} placeholder="Write a comment..."/><button type="submit" aria-label="Send comment"><Send size={17}/></button></form></div>}</article>)}</div><aside className="community-aside"><div className="aside-card"><span className="eyebrow">COMMUNITY GUIDELINES</span><h3>Make this a helpful space.</h3><p>Share useful updates, respect other members and keep service information clear.</p><div className="guideline-row"><CheckCircle2 size={16}/> Be respectful</div><div className="guideline-row"><CheckCircle2 size={16}/> Share authentic work</div><div className="guideline-row"><CheckCircle2 size={16}/> Protect personal details</div></div><div className="aside-card soft-aside"><Sparkles size={19}/><h3>Small connections create big opportunities.</h3><p>Discover people and services from your local community.</p></div></aside></div>;
+function Community({ posts, onLike, onPost, user, openComments, setOpenComments, commentDrafts, setCommentDrafts, onComment, currentUserId }) {
+  return <div className="community-layout"><div className="community-main"><div className="community-intro"><div><span className="eyebrow">APANASPHERE COMMUNITY</span><h2>Share your world</h2><p>Moments, ideas and opportunities from your community.</p></div><button className="primary-button" onClick={onPost}><Plus size={17}/> Create post</button></div><div className="composer-card"><div className="avatar">{initials(user.name)}</div><button onClick={onPost}>What's happening, {user.name.split(" ")[0]}?</button><button className="composer-photo" onClick={onPost}><Plus size={16}/> Photo</button></div>{posts.map(post => <article className="post-card" key={post.id}><div className="post-author"><div className="avatar">{initials(post.author)}</div><div><strong>{post.author}</strong><span>{post.role} · {post.city || "ApanaSphere community"}</span></div><button className="icon-button post-more" aria-label="More options"><span>···</span></button></div>{post.text && <p>{post.text}</p>}{post.image && <img className="post-photo" src={post.image} alt="Community post"/>}<div className="post-meta"><span>{post.likes} likes</span><span>{(post.comments || []).length} comments</span></div><div className="post-actions"><button onClick={() => onLike(post.id)} className={post.liked ? "liked" : ""}><Heart size={18} fill={post.liked ? "currentColor" : "none"}/>Like</button><button onClick={() => setOpenComments(prev => ({...prev, [post.id]: !prev[post.id]}))}><MessageCircle size={18}/>Comment</button><button onClick={() => { navigator.clipboard?.writeText(window.location.href); }}><Send size={17}/>Share</button><BookmarkButton
+  post={{
+    id: post.id,
+    author: post.author,
+    description: post.text || "",
+    image: post.image || "",
+    date: post.createdAt || Date.now(),
+    likes: post.likes || 0,
+    comments: (post.comments || []).length
+  }}
+  currentUserId={currentUserId}
+/></div>{openComments[post.id] && <div className="comments-panel">{(post.comments || []).map(comment => <div className="comment-item" key={comment.id}><strong>{comment.author}</strong><span>{comment.text}</span></div>)}<form onSubmit={event => onComment(post.id, event)} className="comment-form"><input value={commentDrafts[post.id] || ""} onChange={event => setCommentDrafts(prev => ({...prev, [post.id]: event.target.value}))} placeholder="Write a comment..."/><button type="submit" aria-label="Send comment"><Send size={17}/></button></form></div>}</article>)}</div><aside className="community-aside"><div className="aside-card"><span className="eyebrow">COMMUNITY GUIDELINES</span><h3>Make this a helpful space.</h3><p>Share useful updates, respect other members and keep service information clear.</p><div className="guideline-row"><CheckCircle2 size={16}/> Be respectful</div><div className="guideline-row"><CheckCircle2 size={16}/> Share authentic work</div><div className="guideline-row"><CheckCircle2 size={16}/> Protect personal details</div></div><div className="aside-card soft-aside"><Sparkles size={19}/><h3>Small connections create big opportunities.</h3><p>Discover people and services from your local community.</p></div></aside></div>;
 }
 
 function ServicesPage({ services, category, setCategory, search, setSearch, onBook, provider, onList }) {
@@ -309,9 +386,103 @@ function MyListings({ services, onAdd, onRemove }) {
 function Bookings({ bookings, admin, provider, onUpdate }) {
   return <div className="page-stack"><div className="section-heading"><div><span className="eyebrow">SERVICE ACTIVITY</span><h2>{admin ? "All booking requests" : provider ? "Customer requests" : "My bookings"}</h2><p>{admin ? "Monitor requests across the marketplace." : provider ? "Review and update requests for your services." : "Track the status of your service requests."}</p></div></div>{bookings.length ? <div className="booking-list">{bookings.map(item => <article className="booking-row" key={item.id}><div className="booking-icon"><FileText/></div><div className="booking-info"><strong>{item.title}</strong><span>{provider ? `Customer: ${item.customer}` : `Provider: ${item.provider}`} · {new Date(item.createdAt).toLocaleDateString()}</span></div><span className={`booking-status ${item.status.toLowerCase()}`}>{item.status}</span>{(admin || provider) && item.status === "Requested" && <div className="booking-buttons"><button className="approve-button" onClick={() => onUpdate(item.id,"Accepted")}>Accept</button><button className="danger-button" onClick={() => onUpdate(item.id,"Declined")}>Decline</button></div>}</article>)}</div> : <EmptyState icon={FileText} title="No bookings yet" text="Your service requests will appear here when someone books a listing."/>}</div>;
 }
-function ProfilePage({ user, posts, bookings }) {
-  return <div className="profile-page"><section className="profile-cover"/><div className="profile-details"><div className="avatar avatar-profile">{initials(user.name)}</div><div><h2>{user.name}</h2><p>{roleLabel(user.role)} · {user.city}</p><span>{user.email}</span></div></div><div className="profile-stat-row"><div><strong>{posts.length}</strong><span>Posts</span></div><div><strong>{bookings.length}</strong><span>Bookings</span></div><div><strong>{user.role === "admin" ? "Admin" : user.role === "services" ? "Work" : "User"}</strong><span>Module</span></div></div><div className="profile-about"><h3>About</h3><p>Part of the ApanaSphere community. Connect, discover opportunities and grow with people around you.</p></div></div>;
+
+function ProfilePage({ user, posts, bookings, currentUserId, onProfileUpdate }) {
+  const [showProfileSettings, setShowProfileSettings] = useState(false);
+  const [showSavedPosts, setShowSavedPosts] = useState(false);
+
+  if (showSavedPosts) {
+    return (
+      <SavedPosts
+        currentUserId={currentUserId}
+        onBack={() => setShowSavedPosts(false)}
+      />
+    );
+  }
+
+  return (
+    <div className="profile-page">
+      <section className="profile-cover" />
+
+      <div className="profile-details">
+        <div className="avatar avatar-profile">
+          {user.photo ? (
+            <img
+              src={user.photo}
+              alt="Profile"
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: "cover",
+                borderRadius: "50%"
+              }}
+            />
+          ) : (
+            initials(user.name)
+          )}
+        </div>
+
+        <div>
+          <h2>{user.name}</h2>
+          <p>{roleLabel(user.role)} · {user.city}</p>
+          <span>{user.email}</span>
+        </div>
+
+        <button
+          type="button"
+          className="profile-settings-trigger"
+          onClick={() => setShowProfileSettings(true)}
+        >
+          <Settings size={17} />
+          Settings
+        </button>
+      </div>
+
+      <div className="profile-stat-row">
+        <div>
+          <strong>{posts.length}</strong>
+          <span>Posts</span>
+        </div>
+        <div>
+          <strong>{bookings.length}</strong>
+          <span>Bookings</span>
+        </div>
+        <div>
+          <strong>
+            {user.role === "admin"
+              ? "Admin"
+              : user.role === "services"
+              ? "Work"
+              : "User"}
+          </strong>
+          <span>Module</span>
+        </div>
+      </div>
+
+      <div className="profile-about">
+        <h3>About</h3>
+        <p>
+          Part of the ApanaSphere community. Connect, discover
+          opportunities and grow with people around you.
+        </p>
+      </div>
+
+      {showProfileSettings && (
+        <ProfileSettings
+          user={user}
+          currentUserId={currentUserId}
+          onProfileUpdate={onProfileUpdate}
+          onClose={() => setShowProfileSettings(false)}
+          onOpenSavedPosts={() => {
+            setShowProfileSettings(false);
+            setShowSavedPosts(true);
+          }}
+        />
+      )}
+    </div>
+  );
 }
+
 function UserManagement({ users, onRole }) {
   return <div className="page-stack"><div className="section-heading"><div><span className="eyebrow">ADMIN MODULE</span><h2>User management</h2><p>Review registered accounts and manage module access.</p></div></div><div className="table-card"><div className="table-head"><strong>Member</strong><strong>Email</strong><strong>Module access</strong><strong>Joined</strong></div>{users.map(user => <div className="table-row" key={user.id}><div className="member-cell"><div className="avatar avatar-tiny">{initials(user.name)}</div><strong>{user.name}</strong></div><span>{user.email}</span><select value={user.role} disabled={user.role === "admin"} onChange={e => onRole(user.id,e.target.value)}><option value="user">User</option><option value="services">Work (worker)</option><option value="admin">Admin</option></select><span>{new Date(user.createdAt).toLocaleDateString()}</span></div>)}</div></div>;
 }
