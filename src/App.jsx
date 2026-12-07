@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  Activity, ArrowRight, Bell, Bookmark, BriefcaseBusiness, Check, CheckCircle2,
+  Activity, Archive, ArchiveRestore, ArrowRight, Bell, Bookmark, BriefcaseBusiness, Check, CheckCircle2,
   ChevronDown, CircleUserRound, Compass, FileText, Filter, Heart, Home, LogOut,
   MapPin, Menu, MessageCircle, Plus, Search, Send, Settings, ShieldCheck,
   Sparkles, Star, Users, Wrench, X
@@ -59,6 +59,12 @@ export default function App() {
   const [authMode, setAuthMode] = useState("login");
   const [authError, setAuthError] = useState("");
   const [page, setPage] = useState("Community");
+  const [sharedPostId, setSharedPostId] = useState(() => {
+  const hash = window.location.hash;
+  return hash.startsWith("#post-")
+    ? decodeURIComponent(hash.slice(6))
+    : "";
+});
   const [mobileNav, setMobileNav] = useState(false);
   const [toast, setToast] = useState("");
   const [search, setSearch] = useState("");
@@ -73,12 +79,38 @@ export default function App() {
   const [authForm, setAuthForm] = useState({ name: "", email: "", password: "", role: "user", city: "" });
   const [bookingService, setBookingService] = useState(null);
 
+const [editingPost, setEditingPost] = useState(null);
+const [editPostText, setEditPostText] = useState("");
+const [editPostImage, setEditPostImage] = useState("");
+const [openPostMenu, setOpenPostMenu] = useState(null);
+const [showArchivedPosts, setShowArchivedPosts] = useState(false);
+
   useEffect(() => writeStore(STORAGE.users, users), [users]);
   useEffect(() => writeStore(STORAGE.session, session), [session]);
   useEffect(() => writeStore(STORAGE.posts, posts), [posts]);
   useEffect(() => writeStore(STORAGE.services, services), [services]);
   useEffect(() => writeStore(STORAGE.bookings, bookings), [bookings]);
+useEffect(() => {
+  const handleSharedLink = () => {
+    const hash = window.location.hash;
 
+    const postId = hash.startsWith("#post-")
+      ? decodeURIComponent(hash.slice(6))
+      : "";
+
+    setSharedPostId(postId);
+
+    if (postId) {
+      setPage("Community");
+    }
+  };
+
+  window.addEventListener("hashchange", handleSharedLink);
+
+  return () => {
+    window.removeEventListener("hashchange", handleSharedLink);
+  };
+}, []);
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(""), 2800);
@@ -104,7 +136,15 @@ export default function App() {
     )
   );
 }
-  useEffect(() => { if (currentUser?.role === "admin" && page === "Community") setPage("Overview"); }, [currentUser?.role, page]);
+  useEffect(() => {
+  if (
+    currentUser?.role === "admin" &&
+    page === "Community" &&
+    !sharedPostId
+  ) {
+    setPage("Overview");
+  }
+}, [currentUser?.role, page, sharedPostId]);
   const isAdmin = currentUser?.role === "admin";
   const isProvider = currentUser?.role === "services";
   const visibleServices = useMemo(() => services.filter(item =>
@@ -132,7 +172,13 @@ export default function App() {
       const user = users.find(item => item.email.toLowerCase() === email && item.password === authForm.password);
       if (!user) return setAuthError("Email or password is incorrect.");
       setSession({ userId: user.id });
-      setPage(user.role === "admin" ? "Overview" : "Community");
+      setPage(
+  sharedPostId
+    ? "Community"
+    : user.role === "admin"
+    ? "Overview"
+    : "Community"
+);
     }
   }
 
@@ -146,7 +192,22 @@ export default function App() {
   function publishPost(event) {
     event.preventDefault();
     if (!postText.trim() && !postImage) return;
-    setPosts(prev => [{ id: crypto.randomUUID(), author: currentUser.name, role: isProvider ? "Worker" : "User", city: currentUser.city, text: postText.trim(), image: postImage, likes: 0, liked: false, comments: [], createdAt: Date.now() }, ...prev]);
+    setPosts(prev => [{
+  id: crypto.randomUUID(),
+  authorId: currentUser.id,
+  author: currentUser.name,
+  role: isProvider ? "Worker" : "User",
+  city: currentUser.city,
+  text: postText.trim(),
+  image: postImage,
+  likes: 0,
+  liked: false,
+  comments: [],
+  hideLikes: false,
+  commentsDisabled: false,
+  archived: false,
+  createdAt: Date.now()
+}, ...prev]);
     setPostText("");
     setPostImage("");
     setShowPost(false);
@@ -175,7 +236,73 @@ export default function App() {
     reader.onload = () => setPostImage(String(reader.result));
     reader.readAsDataURL(file);
   }
+function startEditPost(post) {
+  setEditingPost(post);
+  setEditPostText(post.text || "");
+  setEditPostImage(post.image || "");
+  setOpenPostMenu(null);
+}
 
+function saveEditedPost(event) {
+  event.preventDefault();
+
+  if (!editPostText.trim() && !editPostImage) {
+    return notify("Post cannot be empty.");
+  }
+
+  setPosts(prev => prev.map(post =>
+    post.id === editingPost.id
+      ? { ...post, text: editPostText.trim(), image: editPostImage }
+      : post
+  ));
+
+  setEditingPost(null);
+  notify("Post updated successfully.");
+}
+
+function togglePostSetting(postId, setting) {
+  setPosts(prev => prev.map(post =>
+    post.id === postId
+      ? { ...post, [setting]: !post[setting] }
+      : post
+  ));
+
+  setOpenPostMenu(null);
+}
+
+function archivePost(postId) {
+  setPosts(prev => prev.map(post =>
+    post.id === postId ? { ...post, archived: true } : post
+  ));
+
+  setOpenPostMenu(null);
+  notify("Post moved to Archived Posts.");
+}
+
+function restorePost(postId) {
+  setPosts(prev => prev.map(post =>
+    post.id === postId ? { ...post, archived: false } : post
+  ));
+
+  notify("Post restored to Community.");
+}
+
+function handleEditPostImage(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+
+  if (!file.type.startsWith("image/")) {
+    return notify("Please choose an image file.");
+  }
+
+  if (file.size > 3 * 1024 * 1024) {
+    return notify("Please choose an image smaller than 3 MB.");
+  }
+
+  const reader = new FileReader();
+  reader.onload = () => setEditPostImage(String(reader.result));
+  reader.readAsDataURL(file);
+}
   function publishService(event) {
     event.preventDefault();
     if (!serviceForm.title.trim() || !serviceForm.price || !serviceForm.city.trim()) return;
@@ -260,6 +387,11 @@ export default function App() {
     onPost={() => setShowPost(true)}
     user={currentUser}
     currentUserId={currentUser.id || currentUser.email}
+    highlightedPostId={sharedPostId}
+    onEditPost={startEditPost}
+onTogglePostSetting={togglePostSetting}
+onArchivePost={archivePost}
+onRestorePost={restorePost}
     openComments={openComments}
     setOpenComments={setOpenComments}
     commentDrafts={commentDrafts}
@@ -272,6 +404,13 @@ export default function App() {
           {page === "My bookings" && <Bookings bookings={bookings.filter(item => isAdmin || item.customerEmail === currentUser.email || item.provider === currentUser.name)} admin={isAdmin} provider={isProvider} onUpdate={updateBooking}/>}
           {page === "Profile" && (
   <ProfilePage
+  archivedPosts={posts.filter(post =>
+  post.archived &&
+  (post.authorId
+    ? String(post.authorId) === String(currentUser.id)
+    : post.author === currentUser.name)
+)}
+onRestorePost={restorePost}
     user={currentUser}
     posts={posts.filter(item => item.author === currentUser.name)}
     bookings={bookings.filter(item => item.customerEmail === currentUser.email)}
@@ -292,7 +431,50 @@ onProfileUpdate={handleProfileUpdate}
         </footer>
       </main>
 
-      {showPost && <Modal title="Create a post" onClose={() => { setShowPost(false); setPostImage(""); }}><form onSubmit={publishPost} className="modal-form"><label>What's on your mind?<textarea rows="4" value={postText} onChange={e => setPostText(e.target.value)} placeholder="Share a moment, idea, update or opportunity..."/></label><label className="upload-label"><span><Plus size={17}/> Add photos</span><input type="file" accept="image/*" onChange={handlePostImage}/></label>{postImage && <div className="upload-preview"><img src={postImage} alt="Post preview"/><button type="button" className="icon-button" onClick={() => setPostImage("")} aria-label="Remove image"><X size={16}/></button></div>}<p className="form-hint">One image up to 3 MB. You can publish text-only posts too.</p><button className="primary-button" type="submit"><Send size={17}/> Publish post</button></form></Modal>}
+     {editingPost && (
+  <Modal
+    title="Edit your post"
+    onClose={() => setEditingPost(null)}
+  >
+    <form onSubmit={saveEditedPost} className="modal-form">
+      <label>
+        Edit your text
+        <textarea
+          rows="4"
+          value={editPostText}
+          onChange={event => setEditPostText(event.target.value)}
+          placeholder="Write something..."
+        />
+      </label>
+
+      <label className="upload-label">
+        <span><Plus size={17}/> Change photo</span>
+        <input
+          type="file"
+          accept="image/*"
+          onChange={handleEditPostImage}
+        />
+      </label>
+
+      {editPostImage && (
+        <div className="upload-preview">
+          <img src={editPostImage} alt="Post preview"/>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={() => setEditPostImage("")}
+          >
+            <X size={16}/>
+          </button>
+        </div>
+      )}
+
+      <button className="primary-button" type="submit">
+        <Check size={17}/> Save Changes
+      </button>
+    </form>
+  </Modal>
+)} {showPost && <Modal title="Create a post" onClose={() => { setShowPost(false); setPostImage(""); }}><form onSubmit={publishPost} className="modal-form"><label>What's on your mind?<textarea rows="4" value={postText} onChange={e => setPostText(e.target.value)} placeholder="Share a moment, idea, update or opportunity..."/></label><label className="upload-label"><span><Plus size={17}/> Add photos</span><input type="file" accept="image/*" onChange={handlePostImage}/></label>{postImage && <div className="upload-preview"><img src={postImage} alt="Post preview"/><button type="button" className="icon-button" onClick={() => setPostImage("")} aria-label="Remove image"><X size={16}/></button></div>}<p className="form-hint">One image up to 3 MB. You can publish text-only posts too.</p><button className="primary-button" type="submit"><Send size={17}/> Publish post</button></form></Modal>}
       {showService && <Modal title="Create a service listing" onClose={() => setShowService(false)}><form onSubmit={publishService} className="modal-form"><label>Service name<input value={serviceForm.title} onChange={e => setServiceForm({...serviceForm,title:e.target.value})} placeholder="e.g. Home electrical repair" required/></label><div className="form-row"><label>Category<select value={serviceForm.category} onChange={e => setServiceForm({...serviceForm,category:e.target.value})}><option>Home services</option><option>Digital services</option><option>Creative services</option><option>Professional services</option></select></label><label>Starting price (₹)<input type="number" min="1" value={serviceForm.price} onChange={e => setServiceForm({...serviceForm,price:e.target.value})} required/></label></div><label>City<input value={serviceForm.city} onChange={e => setServiceForm({...serviceForm,city:e.target.value})} placeholder="Your city" required/></label><label>Description<textarea rows="3" value={serviceForm.description} onChange={e => setServiceForm({...serviceForm,description:e.target.value})} placeholder="Describe what is included..."/></label><button className="primary-button" type="submit"><Plus size={17}/> Publish service</button></form></Modal>}
       {bookingService && <Modal title="Request this service" onClose={() => setBookingService(null)}><div className="booking-confirm"><span className="service-icon"><Wrench size={22}/></span><h3>{bookingService.title}</h3><p>Provider: {bookingService.provider} · {bookingService.city}</p><strong>{money(bookingService.price)} / {bookingService.unit || "service"}</strong></div><form onSubmit={confirmBooking} className="modal-form"><p className="form-hint">Your request will be sent to the provider. Payment is not collected in this demo.</p><button className="primary-button" type="submit"><Check size={17}/> Confirm booking request</button></form></Modal>}
       {toast && <div className="toast"><CheckCircle2 size={18}/>{toast}</div>}
@@ -359,8 +541,159 @@ function Metric({ icon: Icon, label, value, note }) {
 function ActionCard({ icon: Icon, title, text, onClick }) {
   return <button className="action-card" onClick={onClick}><span className="action-icon"><Icon size={20}/></span><span className="action-copy"><strong>{title}</strong><small>{text}</small></span><ArrowRight size={17} className="action-arrow"/></button>;
 }
-function Community({ posts, onLike, onPost, user, openComments, setOpenComments, commentDrafts, setCommentDrafts, onComment, currentUserId }) {
-  return <div className="community-layout"><div className="community-main"><div className="community-intro"><div><span className="eyebrow">APANASPHERE COMMUNITY</span><h2>Share your world</h2><p>Moments, ideas and opportunities from your community.</p></div><button className="primary-button" onClick={onPost}><Plus size={17}/> Create post</button></div><div className="composer-card"><div className="avatar">{initials(user.name)}</div><button onClick={onPost}>What's happening, {user.name.split(" ")[0]}?</button><button className="composer-photo" onClick={onPost}><Plus size={16}/> Photo</button></div>{posts.map(post => <article className="post-card" key={post.id}><div className="post-author"><div className="avatar">{initials(post.author)}</div><div><strong>{post.author}</strong><span>{post.role} · {post.city || "ApanaSphere community"}</span></div><button className="icon-button post-more" aria-label="More options"><span>···</span></button></div>{post.text && <p>{post.text}</p>}{post.image && <img className="post-photo" src={post.image} alt="Community post"/>}<div className="post-meta"><span>{post.likes} likes</span><span>{(post.comments || []).length} comments</span></div><div className="post-actions"><button onClick={() => onLike(post.id)} className={post.liked ? "liked" : ""}><Heart size={18} fill={post.liked ? "currentColor" : "none"}/>Like</button><button onClick={() => setOpenComments(prev => ({...prev, [post.id]: !prev[post.id]}))}><MessageCircle size={18}/>Comment</button><button onClick={() => { navigator.clipboard?.writeText(window.location.href); }}><Send size={17}/>Share</button><BookmarkButton
+function Community({
+  posts,
+  onLike,
+  onPost,
+  user,
+  openComments,
+  setOpenComments,
+  commentDrafts,
+  setCommentDrafts,
+  onComment,
+  currentUserId,
+  highlightedPostId, 
+  onEditPost,
+  onTogglePostSetting,
+  onArchivePost,
+  onRestorePost
+}) {
+  const [openPostMenu, setOpenPostMenu] = useState(null);
+  useEffect(() => {
+  if (!highlightedPostId) return;
+
+  const timer = window.setTimeout(() => {
+    const postElement = document.getElementById(
+      `post-${highlightedPostId}`
+    );
+
+    if (postElement) {
+      postElement.scrollIntoView({
+        behavior: "smooth",
+        block: "center"
+      });
+    }
+  }, 200);
+
+  return () => window.clearTimeout(timer);
+}, [highlightedPostId, posts]);
+ const handleSharePost = async (post) => {
+  const postText = post.text || "Check out this post on ApanaSphere!";
+
+  const shareUrl = `${window.location.origin}${window.location.pathname}#post-${post.id}`;
+
+  const shareData = {
+    title: "ApanaSphere Community",
+    text: `${post.author} shared a post on ApanaSphere:\n\n${postText}`,
+    url: shareUrl
+  };
+
+  try {
+    // Mobile and supported desktop browsers
+    if (navigator.share) {
+      await navigator.share(shareData);
+    } else if (navigator.clipboard?.writeText) {
+      // Fallback: copy post text and link
+      await navigator.clipboard.writeText(
+        `${shareData.text}\n\n${shareUrl}`
+      );
+
+      alert("Post link copied successfully!");
+    } else {
+      window.prompt("Copy this post link:", shareUrl);
+    }
+  } catch (error) {
+    if (error.name === "AbortError") {
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(
+        `${shareData.text}\n\n${shareUrl}`
+      );
+      alert("Post link copied successfully!");
+    } catch {
+      alert("Unable to share this post. Please try again.");
+    }
+  }
+}; return <div className="community-layout"><div className="community-main"><div className="community-intro"><div><span className="eyebrow">APANASPHERE COMMUNITY</span><h2>Share your world</h2><p>Moments, ideas and opportunities from your community.</p></div><button className="primary-button" onClick={onPost}><Plus size={17}/> Create post</button></div><div className="composer-card"><div className="avatar">{initials(user.name)}</div><button onClick={onPost}>What's happening, {user.name.split(" ")[0]}?</button><button className="composer-photo" onClick={onPost}><Plus size={16}/> Photo</button></div>{posts.filter(post => !post.archived).map(post => <article
+  className="post-card"
+  id={`post-${post.id}`}
+  key={post.id}
+  style={
+    String(post.id) === String(highlightedPostId)
+      ? {
+          outline: "3px solid #159477",
+          boxShadow: "0 0 0 5px rgba(21,148,119,0.12)",
+          scrollMarginTop: "100px"
+        }
+      : {}
+  }
+><div className="post-author"><div className="avatar">{initials(post.author)}</div><div><strong>{post.author}</strong><span>{post.role} · {post.city || "ApanaSphere community"}</span></div>{(post.authorId
+  ? String(post.authorId) === String(currentUserId)
+  : post.author === user.name
+) && (
+  <div className="post-menu-wrapper">
+    <button
+      type="button"
+      className="icon-button post-more"
+      aria-label="More options"
+      onClick={() =>
+        setOpenPostMenu(openPostMenu === post.id ? null : post.id)
+      }
+    >
+      <span>···</span>
+    </button>
+
+    {openPostMenu === post.id && (
+      <div className="post-dropdown">
+        <button onClick={() => onEditPost(post)}>
+          ✏️ Edit Post
+        </button>
+
+        <button onClick={() =>
+          onTogglePostSetting(post.id, "hideLikes")
+        }>
+          ❤️ {post.hideLikes ? "Show Like Count" : "Hide Like Count"}
+        </button>
+
+        <button onClick={() =>
+          onTogglePostSetting(post.id, "commentsDisabled")
+        }>
+          💬 {post.commentsDisabled ? "Turn On Comments" : "Turn Off Comments"}
+        </button>
+
+        <button onClick={() => onArchivePost(post.id)}>
+          📦 Archive Post
+        </button>
+      </div>
+    )}
+  </div>
+)}</div>{post.text && <p>{post.text}</p>}{post.image && <img className="post-photo" src={post.image} alt="Community post"/>}<div className="post-meta">
+  <span>
+    {post.hideLikes ? "Likes hidden" : `${post.likes || 0} likes`}
+  </span>
+  <span>{(post.comments || []).length} comments</span>
+</div><div className="post-actions"><button onClick={() => onLike(post.id)} className={post.liked ? "liked" : ""}><Heart size={18} fill={post.liked ? "currentColor" : "none"}/>Like</button><button
+  type="button"
+  disabled={post.commentsDisabled}
+  onClick={() =>
+    setOpenComments(prev => ({
+      ...prev,
+      [post.id]: !prev[post.id]
+    }))
+  }
+>
+  <MessageCircle size={18}/>
+  {post.commentsDisabled ? "Comments off" : "Comment"}
+</button><button
+  type="button"
+  onClick={() => handleSharePost(post)}
+  title="Share this post"
+>
+  <Send size={17} />
+  Share
+</button><BookmarkButton
   post={{
     id: post.id,
     author: post.author,
@@ -371,7 +704,35 @@ function Community({ posts, onLike, onPost, user, openComments, setOpenComments,
     comments: (post.comments || []).length
   }}
   currentUserId={currentUserId}
-/></div>{openComments[post.id] && <div className="comments-panel">{(post.comments || []).map(comment => <div className="comment-item" key={comment.id}><strong>{comment.author}</strong><span>{comment.text}</span></div>)}<form onSubmit={event => onComment(post.id, event)} className="comment-form"><input value={commentDrafts[post.id] || ""} onChange={event => setCommentDrafts(prev => ({...prev, [post.id]: event.target.value}))} placeholder="Write a comment..."/><button type="submit" aria-label="Send comment"><Send size={17}/></button></form></div>}</article>)}</div><aside className="community-aside"><div className="aside-card"><span className="eyebrow">COMMUNITY GUIDELINES</span><h3>Make this a helpful space.</h3><p>Share useful updates, respect other members and keep service information clear.</p><div className="guideline-row"><CheckCircle2 size={16}/> Be respectful</div><div className="guideline-row"><CheckCircle2 size={16}/> Share authentic work</div><div className="guideline-row"><CheckCircle2 size={16}/> Protect personal details</div></div><div className="aside-card soft-aside"><Sparkles size={19}/><h3>Small connections create big opportunities.</h3><p>Discover people and services from your local community.</p></div></aside></div>;
+/></div>{openComments[post.id] && !post.commentsDisabled && (
+  <div className="comments-panel">
+    {(post.comments || []).map(comment => (
+      <div className="comment-item" key={comment.id}>
+        <strong>{comment.author}</strong>
+        <span>{comment.text}</span>
+      </div>
+    ))}
+
+    <form
+      onSubmit={event => onComment(post.id, event)}
+      className="comment-form"
+    >
+      <input
+        value={commentDrafts[post.id] || ""}
+        onChange={event =>
+          setCommentDrafts(prev => ({
+            ...prev,
+            [post.id]: event.target.value
+          }))
+        }
+        placeholder="Write a comment..."
+      />
+      <button type="submit" aria-label="Send comment">
+        <Send size={17}/>
+      </button>
+    </form>
+  </div>
+)}</article>)}</div><aside className="community-aside"><div className="aside-card"><span className="eyebrow">COMMUNITY GUIDELINES</span><h3>Make this a helpful space.</h3><p>Share useful updates, respect other members and keep service information clear.</p><div className="guideline-row"><CheckCircle2 size={16}/> Be respectful</div><div className="guideline-row"><CheckCircle2 size={16}/> Share authentic work</div><div className="guideline-row"><CheckCircle2 size={16}/> Protect personal details</div></div><div className="aside-card soft-aside"><Sparkles size={19}/><h3>Small connections create big opportunities.</h3><p>Discover people and services from your local community.</p></div></aside></div>;
 }
 
 function ServicesPage({ services, category, setCategory, search, setSearch, onBook, provider, onList }) {
@@ -387,9 +748,18 @@ function Bookings({ bookings, admin, provider, onUpdate }) {
   return <div className="page-stack"><div className="section-heading"><div><span className="eyebrow">SERVICE ACTIVITY</span><h2>{admin ? "All booking requests" : provider ? "Customer requests" : "My bookings"}</h2><p>{admin ? "Monitor requests across the marketplace." : provider ? "Review and update requests for your services." : "Track the status of your service requests."}</p></div></div>{bookings.length ? <div className="booking-list">{bookings.map(item => <article className="booking-row" key={item.id}><div className="booking-icon"><FileText/></div><div className="booking-info"><strong>{item.title}</strong><span>{provider ? `Customer: ${item.customer}` : `Provider: ${item.provider}`} · {new Date(item.createdAt).toLocaleDateString()}</span></div><span className={`booking-status ${item.status.toLowerCase()}`}>{item.status}</span>{(admin || provider) && item.status === "Requested" && <div className="booking-buttons"><button className="approve-button" onClick={() => onUpdate(item.id,"Accepted")}>Accept</button><button className="danger-button" onClick={() => onUpdate(item.id,"Declined")}>Decline</button></div>}</article>)}</div> : <EmptyState icon={FileText} title="No bookings yet" text="Your service requests will appear here when someone books a listing."/>}</div>;
 }
 
-function ProfilePage({ user, posts, bookings, currentUserId, onProfileUpdate }) {
+function ProfilePage({
+  user,
+  posts,
+  bookings,
+  currentUserId,
+  onProfileUpdate,
+  archivedPosts = [],
+  onRestorePost = () => {}
+}) {
   const [showProfileSettings, setShowProfileSettings] = useState(false);
   const [showSavedPosts, setShowSavedPosts] = useState(false);
+  const [showArchivedPosts, setShowArchivedPosts] = useState(false);
 
   if (showSavedPosts) {
     return (
@@ -466,7 +836,55 @@ function ProfilePage({ user, posts, bookings, currentUserId, onProfileUpdate }) 
           opportunities and grow with people around you.
         </p>
       </div>
+<div className="profile-about">
+  <h3>My Archived Posts</h3>
+  <p>{archivedPosts.length} archived posts</p>
 
+  <button
+    type="button"
+    className="profile-settings-trigger"
+    onClick={() => setShowArchivedPosts(!showArchivedPosts)}
+  >
+    <Archive size={17}/>
+    {showArchivedPosts ? "Hide Archived Posts" : "View Archived Posts"}
+  </button>
+
+  {showArchivedPosts && (
+    <div className="archived-post-list">
+      {archivedPosts.length === 0 ? (
+        <p>No archived posts yet.</p>
+      ) : (
+        archivedPosts.map(post => (
+          <div className="aside-card" key={post.id}>
+            <p>{post.text || "Photo post"}</p>
+
+            {post.image && (
+              <img
+                src={post.image}
+                alt="Archived post"
+                style={{
+                  width: "100%",
+                  maxHeight: "220px",
+                  objectFit: "cover",
+                  borderRadius: "10px"
+                }}
+              />
+            )}
+
+            <button
+              type="button"
+              className="profile-settings-trigger"
+              onClick={() => onRestorePost(post.id)}
+            >
+              <ArchiveRestore size={17}/>
+              Restore Post
+            </button>
+          </div>
+        ))
+      )}
+    </div>
+  )}
+</div>
       {showProfileSettings && (
         <ProfileSettings
           user={user}
