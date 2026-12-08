@@ -4,7 +4,7 @@ import {
   UserRound, Camera, ShieldCheck, LockKeyhole,
   Eye, Bookmark, Trash2, Save, X, Upload,
   CheckCircle2, AlertCircle, MapPin, Mail,
-  Phone, ImagePlus, EyeOff
+  Phone, ImagePlus, EyeOff, Archive, ArchiveRestore
 } from "lucide-react";
 
 import {
@@ -20,6 +20,7 @@ const sections = [
   { id: "security", label: "Account Security", icon: ShieldCheck },
   { id: "privacy", label: "Privacy Settings", icon: Eye },
   { id: "saved", label: "Saved Posts", icon: Bookmark },
+  { id: "archived", label: "Archived Posts", icon: Archive },
   { id: "delete", label: "Delete Account", icon: Trash2 }
 ];
 
@@ -32,7 +33,9 @@ export default function ProfileSettings({
   onProfileUpdate,
   onClose,
   onOpenSavedPosts,
-  onAccountDelete
+  onAccountDelete,
+  archivedPosts = [],
+  onRestorePost = () => {}
 }) {
   const [activeTab, setActiveTab] = useState("edit");
   const [profile, setProfile] = useState(() =>
@@ -624,6 +627,63 @@ export default function ProfileSettings({
                 </div>
               </section>
             )}
+            {activeTab === "archived" && (
+  <section>
+    <div className="ps-section-heading">
+      <h3>Archived Posts</h3>
+      <p>Your archived community posts are private to you. You can restore them anytime.</p>
+    </div>
+
+    <div style={{ display: "grid", gap: "16px" }}>
+      {archivedPosts.length === 0 ? (
+        <div className="ps-saved-placeholder">
+          <Archive size={25} />
+          <strong>No archived posts yet</strong>
+          <p>Posts you archive from the Community will appear here.</p>
+        </div>
+      ) : (
+        archivedPosts.map(post => (
+          <article
+            key={post.id}
+            style={{
+              border: "1px solid #e3ebe6",
+              borderRadius: "12px",
+              padding: "16px",
+              background: "#fff"
+            }}
+          >
+            <p style={{ whiteSpace: "pre-wrap", marginTop: 0 }}>
+              {post.text || "Photo post"}
+            </p>
+
+            {post.image && (
+              <img
+                src={post.image}
+                alt="Archived post"
+                style={{
+                  width: "100%",
+                  maxHeight: "240px",
+                  objectFit: "cover",
+                  borderRadius: "10px",
+                  marginBottom: "12px"
+                }}
+              />
+            )}
+
+            <button
+              type="button"
+              className="ps-primary"
+              onClick={() => onRestorePost(post.id)}
+            >
+              <ArchiveRestore size={16} />
+              Restore Post
+            </button>
+          </article>
+        ))
+      )}
+    </div>
+  </section>
+)}
 
             {activeTab === "delete" && (
               <section>

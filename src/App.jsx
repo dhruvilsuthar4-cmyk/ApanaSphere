@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useState } from "react";
+
 import {
-  Activity, Archive, ArchiveRestore, ArrowRight, Bell, Bookmark, BriefcaseBusiness, Check, CheckCircle2,
-  ChevronDown, CircleUserRound, Compass, FileText, Filter, Heart, Home, LogOut,
-  MapPin, Menu, MessageCircle, Plus, Search, Send, Settings, ShieldCheck,
-  Sparkles, Star, Users, Wrench, X
+  Activity, ArrowRight, Archive, ArchiveRestore, Bell, Bookmark,
+  BriefcaseBusiness, Check, CheckCircle2, ChevronDown,
+  CircleUserRound, Compass, FileText, Filter, Heart, Home,
+  LogOut, MapPin, Menu, MessageCircle, Moon, Plus, Search,
+  Send, Settings, ShieldCheck, Sparkles, Star, Sun, Users,
+  Wrench, X
 } from "lucide-react";
+
 import ProfileSettings from "./components/profile/ProfileSettings";
 import SavedPosts from "./components/profile/SavedPosts";
 import BookmarkButton from "./components/profile/BookmarkButton";
@@ -51,11 +55,28 @@ function initials(name = "ApanaSphere Member") {
 }
 
 export default function App() {
+  const [theme, setTheme] = useState(
+  () => localStorage.getItem("apanasphere-theme") || "light"
+);
+
+useEffect(() => {
+  document.documentElement.setAttribute("data-theme", theme);
+  localStorage.setItem("apanasphere-theme", theme);
+}, [theme]);
+
+function toggleTheme() {
+  setTheme(current => current === "light" ? "dark" : "light");
+}
   const [users, setUsers] = useState(() => readStore(STORAGE.users, starterUsers));
   const [session, setSession] = useState(() => readStore(STORAGE.session, null));
   const [posts, setPosts] = useState(() => readStore(STORAGE.posts, starterPosts));
   const [services, setServices] = useState(() => readStore(STORAGE.services, starterServices));
   const [bookings, setBookings] = useState(() => readStore(STORAGE.bookings, []));
+  const [notifications, setNotifications] = useState(
+  () => readStore("apanasphere_notifications_v1", [])
+);
+
+const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [authMode, setAuthMode] = useState("login");
   const [authError, setAuthError] = useState("");
   const [page, setPage] = useState("Community");
@@ -83,13 +104,16 @@ const [editingPost, setEditingPost] = useState(null);
 const [editPostText, setEditPostText] = useState("");
 const [editPostImage, setEditPostImage] = useState("");
 const [openPostMenu, setOpenPostMenu] = useState(null);
-const [showArchivedPosts, setShowArchivedPosts] = useState(false);
+
 
   useEffect(() => writeStore(STORAGE.users, users), [users]);
   useEffect(() => writeStore(STORAGE.session, session), [session]);
   useEffect(() => writeStore(STORAGE.posts, posts), [posts]);
   useEffect(() => writeStore(STORAGE.services, services), [services]);
   useEffect(() => writeStore(STORAGE.bookings, bookings), [bookings]);
+  useEffect(() => {
+  writeStore("apanasphere_notifications_v1", notifications);
+}, [notifications]);
 useEffect(() => {
   const handleSharedLink = () => {
     const hash = window.location.hash;
@@ -154,6 +178,50 @@ useEffect(() => {
   ), [services, search, category]);
 
   function notify(message) { setToast(message); }
+  function addNotification(recipientId, title, message, type, page = "Overview", postId = null) {
+  if (!recipientId) return;
+
+  setNotifications(prev => [
+    {
+      id: crypto.randomUUID(),
+      recipientId,
+      title,
+      message,
+      type,
+      page,
+      postId,
+      read: false,
+      createdAt: new Date().toISOString()
+    },
+    ...prev
+  ]);
+}
+
+function markNotificationRead(id) {
+  setNotifications(prev =>
+    prev.map(item =>
+      item.id === id ? { ...item, read: true } : item
+    )
+  );
+}
+
+function markAllNotificationsRead() {
+  setNotifications(prev =>
+    prev.map(item =>
+      String(item.recipientId) === String(currentUser.id)
+        ? { ...item, read: true }
+        : item
+    )
+  );
+}
+
+function clearAllNotifications() {
+  setNotifications(prev =>
+    prev.filter(item =>
+      String(item.recipientId) !== String(currentUser.id)
+    )
+  );
+}
   function navigate(next) { setPage(next); setMobileNav(false); setSearch(""); }
 
   function submitAuth(event) {
@@ -216,17 +284,84 @@ useEffect(() => {
   }
 
   function toggleLike(id) {
-    setPosts(prev => prev.map(post => post.id === id ? { ...post, liked: !post.liked, likes: post.likes + (post.liked ? -1 : 1) } : post));
-  }
+  const post = posts.find(item => item.id === id);
+  if (!post) return;
 
-  function addComment(id, event) {
-    event.preventDefault();
-    const message = (commentDrafts[id] || "").trim();
-    if (!message) return;
-    setPosts(prev => prev.map(post => post.id === id ? { ...post, comments: [...(post.comments || []), { id: crypto.randomUUID(), author: currentUser.name, text: message }] } : post));
-    setCommentDrafts(prev => ({ ...prev, [id]: "" }));
-  }
+  const isLiking = !post.liked;
 
+  setPosts(prev =>
+    prev.map(item =>
+      item.id === id
+        ? {
+            ...item,
+            liked: !item.liked,
+            likes: Math.max(0, (item.likes || 0) + (item.liked ? -1 : 1))
+          }
+        : item
+    )
+  );
+
+  const author = users.find(user =>
+    String(user.id) === String(post.authorId) ||
+    user.name === post.author
+  );
+
+  if (isLiking && author && author.id !== currentUser.id) {
+    addNotification(
+      author.id,
+      "New Like",
+      `${currentUser.name} liked your post.`,
+      "like",
+      "Community",
+      post.id
+    );
+  }
+}
+ function addComment(id, event) {
+  event.preventDefault();
+
+  const message = (commentDrafts[id] || "").trim();
+  if (!message) return;
+
+  const post = posts.find(item => item.id === id);
+  if (!post || post.commentsDisabled) return;
+
+  setPosts(prev =>
+    prev.map(item =>
+      item.id === id
+        ? {
+            ...item,
+            comments: [
+              ...(item.comments || []),
+              {
+                id: crypto.randomUUID(),
+                author: currentUser.name,
+                text: message
+              }
+            ]
+          }
+        : item
+    )
+  );
+
+  setCommentDrafts(prev => ({ ...prev, [id]: "" }));
+
+  const author = users.find(user =>
+    String(user.id) === String(post.authorId) ||
+    user.name === post.author
+  );
+
+  if (author && author.id !== currentUser.id) {
+    addNotification(
+      author.id,
+      "New Comment",
+      `${currentUser.name} commented on your post.`,
+      "comment",
+      "Community",
+      post.id
+    );
+  }
+}
   function handlePostImage(event) {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -321,15 +456,51 @@ function handleEditPostImage(event) {
   function confirmBooking(event) {
     event.preventDefault();
     if (!bookingService) return;
+    const providerUser = users.find(
+  user => user.name === bookingService.provider
+);
+
+if (providerUser) {
+  addNotification(
+    providerUser.id,
+    "New Booking Request",
+    `${currentUser.name} requested ${bookingService.title}.`,
+    "booking",
+    "My bookings"
+  );
+}
     setBookings(prev => [{ id: crypto.randomUUID(), serviceId: bookingService.id, title: bookingService.title, provider: bookingService.provider, customer: currentUser.name, customerEmail: currentUser.email, status: "Requested", createdAt: new Date().toISOString() }, ...prev]);
     setBookingService(null);
     notify("Booking request sent. You can track it in My bookings.");
   }
 
-  function updateBooking(id, status) {
-    setBookings(prev => prev.map(item => item.id === id ? { ...item, status } : item));
-    notify(`Booking ${status.toLowerCase()}.`);
+ function updateBooking(id, status) {
+  const booking = bookings.find(item => item.id === id);
+
+  setBookings(prev =>
+    prev.map(item =>
+      item.id === id ? { ...item, status } : item
+    )
+  );
+
+  if (booking) {
+    const customer = users.find(
+      user => user.email === booking.customerEmail
+    );
+
+    if (customer) {
+      addNotification(
+        customer.id,
+        "Booking Update",
+        `Your booking for ${booking.title} is now ${status}.`,
+        "booking",
+        "My bookings"
+      );
+    }
   }
+
+  notify(`Booking ${status.toLowerCase()}.`);
+}
 
   if (!currentUser) {
     return <AuthScreen mode={authMode} setMode={mode => { setAuthMode(mode); setAuthError(""); }} form={authForm} setForm={setAuthForm} error={authError} onSubmit={submitAuth} />;
@@ -349,7 +520,112 @@ function handleEditPostImage(event) {
           <div className="topbar-heading"><span className="eyebrow">{isAdmin ? "ADMIN MODULE" : isProvider ? "WORK MODULE" : "YOUR COMMUNITY"}</span><h1>{page}</h1></div>
           <div className="topbar-tools">
             {page === "Discover work & services" && <label className="top-search"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search services, people, city..."/></label>}
-            <button className="icon-button notification-button" onClick={() => notify("You're all caught up.")} aria-label="Notifications"><Bell size={19}/><i/></button>
+           <button
+  className="icon-button theme-toggle"
+  onClick={toggleTheme}
+  aria-label={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
+  title={theme === "light" ? "Dark Mode" : "Light Mode"}
+>
+  {theme === "light" ? <Moon size={19} /> : <Sun size={19} />}
+</button>
+          <div className="notification-wrapper">
+  <button
+    className="icon-button notification-button"
+    onClick={() => setNotificationsOpen(prev => !prev)}
+    aria-label="Notifications"
+    title="Notifications"
+  >
+    <Bell size={19} />
+
+    {notifications.some(item =>
+      String(item.recipientId) === String(currentUser.id) && !item.read
+    ) && <i />}
+
+    {notifications.filter(item =>
+      String(item.recipientId) === String(currentUser.id) && !item.read
+    ).length > 0 && (
+      <span className="notification-count">
+        {notifications.filter(item =>
+          String(item.recipientId) === String(currentUser.id) && !item.read
+        ).length}
+      </span>
+    )}
+  </button>
+
+  {notificationsOpen && (
+    <div className="notification-panel">
+      <div className="notification-panel-header">
+        <div>
+          <strong>Notifications</strong>
+          <small>
+            {notifications.filter(item =>
+              String(item.recipientId) === String(currentUser.id) && !item.read
+            ).length} unread
+          </small>
+        </div>
+
+        <button onClick={markAllNotificationsRead}>
+          Mark all read
+        </button>
+      </div>
+
+      <div className="notification-list">
+        {notifications
+          .filter(item =>
+            String(item.recipientId) === String(currentUser.id)
+          )
+          .map(item => (
+            <button
+              key={item.id}
+              className={`notification-item ${item.read ? "read" : "unread"}`}
+              onClick={() => {
+                markNotificationRead(item.id);
+                setNotificationsOpen(false);
+
+                if (item.postId) {
+                  setSharedPostId(item.postId);
+                }
+
+                navigate(item.page || "Overview");
+              }}
+            >
+              <span className={`notification-icon ${item.type}`}>
+                {item.type === "like" ? <Heart size={18} />
+                  : item.type === "comment" ? <MessageCircle size={18} />
+                  : <FileText size={18} />}
+              </span>
+
+              <span className="notification-content">
+                <strong>{item.title}</strong>
+                <small>{item.message}</small>
+                <small>
+                  {new Date(item.createdAt).toLocaleString()}
+                </small>
+              </span>
+
+              {!item.read && <span className="notification-unread-dot" />}
+            </button>
+          ))}
+
+        {notifications.filter(item =>
+          String(item.recipientId) === String(currentUser.id)
+        ).length === 0 && (
+          <div className="notification-empty">
+            <Bell size={25} />
+            <strong>No notifications yet</strong>
+            <small>New likes, comments and booking updates will appear here.</small>
+          </div>
+        )}
+      </div>
+
+      <div className="notification-panel-footer">
+        <button onClick={clearAllNotifications}>
+          Clear all notifications
+        </button>
+      </div>
+    </div>
+  )}
+</div>
             <button
   className="header-profile"
   onClick={() => navigate("Profile")}
@@ -425,10 +701,34 @@ onProfileUpdate={handleProfileUpdate}
         </div>
 
         <footer className="bottom-nav" aria-label="Main navigation">
-          {navItems.map(({ label, icon: Icon }) => <button key={label} className={`bottom-nav-item ${page === label ? "active" : ""}`} onClick={() => navigate(label)}><Icon size={19}/><span>{label === "Discover work & services" ? "Discover" : label === "My work listings" ? "My Work" : label === "User management" ? "Users" : label === "Work moderation" ? "Moderate" : label}</span></button>)}
-          {!isAdmin && <button className="bottom-nav-create" onClick={() => setShowPost(true)} aria-label="Create post"><Plus size={23}/></button>}
-          <button className="bottom-nav-item" onClick={logout}><LogOut size={19}/><span>Logout</span></button>
-        </footer>
+  {navItems.map(({ label, icon: Icon }) => (
+    <React.Fragment key={label}>
+      <button
+        className={`bottom-nav-item ${page === label ? "active" : ""}`}
+        onClick={() => navigate(label)}
+      >
+        <Icon size={19} />
+        <span>
+          {label === "Discover work & services" ? "Discover"
+            : label === "My work listings" ? "My Work"
+            : label === "User management" ? "Users"
+            : label === "Work moderation" ? "Moderate"
+            : label}
+        </span>
+      </button>
+{label === "Community" && !isAdmin && (
+  <button
+    className="bottom-nav-create"
+    onClick={() => setShowPost(true)}
+    aria-label="Create post"
+    title="Create post"
+  >
+    <Plus size={23} />
+  </button>
+)}
+    </React.Fragment>
+  ))}
+</footer>
       </main>
 
      {editingPost && (
@@ -829,68 +1129,14 @@ function ProfilePage({
         </div>
       </div>
 
-      <div className="profile-about">
-        <h3>About</h3>
-        <p>
-          Part of the ApanaSphere community. Connect, discover
-          opportunities and grow with people around you.
-        </p>
-      </div>
-<div className="profile-about">
-  <h3>My Archived Posts</h3>
-  <p>{archivedPosts.length} archived posts</p>
-
-  <button
-    type="button"
-    className="profile-settings-trigger"
-    onClick={() => setShowArchivedPosts(!showArchivedPosts)}
-  >
-    <Archive size={17}/>
-    {showArchivedPosts ? "Hide Archived Posts" : "View Archived Posts"}
-  </button>
-
-  {showArchivedPosts && (
-    <div className="archived-post-list">
-      {archivedPosts.length === 0 ? (
-        <p>No archived posts yet.</p>
-      ) : (
-        archivedPosts.map(post => (
-          <div className="aside-card" key={post.id}>
-            <p>{post.text || "Photo post"}</p>
-
-            {post.image && (
-              <img
-                src={post.image}
-                alt="Archived post"
-                style={{
-                  width: "100%",
-                  maxHeight: "220px",
-                  objectFit: "cover",
-                  borderRadius: "10px"
-                }}
-              />
-            )}
-
-            <button
-              type="button"
-              className="profile-settings-trigger"
-              onClick={() => onRestorePost(post.id)}
-            >
-              <ArchiveRestore size={17}/>
-              Restore Post
-            </button>
-          </div>
-        ))
-      )}
-    </div>
-  )}
-</div>
-      {showProfileSettings && (
+           {showProfileSettings && (
         <ProfileSettings
           user={user}
           currentUserId={currentUserId}
           onProfileUpdate={onProfileUpdate}
           onClose={() => setShowProfileSettings(false)}
+          archivedPosts={archivedPosts}
+          onRestorePost={onRestorePost}
           onOpenSavedPosts={() => {
             setShowProfileSettings(false);
             setShowSavedPosts(true);
