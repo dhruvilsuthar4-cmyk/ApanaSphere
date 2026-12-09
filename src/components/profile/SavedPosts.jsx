@@ -1,5 +1,13 @@
+
 import React, { useEffect, useState } from "react";
-import { Bookmark, BookmarkX, Heart, MessageCircle, ArrowLeft } from "lucide-react";
+import {
+  Bookmark,
+  BookmarkX,
+  Heart,
+  MessageCircle,
+  ArrowLeft
+} from "lucide-react";
+
 import {
   getSavedPosts,
   removeSavedPost
@@ -13,6 +21,7 @@ export default function SavedPosts({
   onBack
 }) {
   const { t } = useLanguage();
+
   const [posts, setPosts] = useState(() =>
     getSavedPosts(currentUserId)
   );
@@ -30,14 +39,19 @@ export default function SavedPosts({
     <div className="saved-page">
       <div className="saved-heading">
         <div>
-          <span className="ps-eyebrow">{t("savedCollection")}</span>
+          <span className="ps-eyebrow">
+            {t("savedCollection")}
+          </span>
+
           <h2>{t("savedPosts")}</h2>
+
           <p>{t("allBookmarkedPosts")}</p>
         </div>
 
         {onBack && (
           <button className="ps-secondary" onClick={onBack}>
-            <ArrowLeft size={16} /> {t("back")}
+            <ArrowLeft size={16} />
+            {t("back")}
           </button>
         )}
       </div>
@@ -47,8 +61,11 @@ export default function SavedPosts({
           <div className="saved-empty-icon">
             <Bookmark size={32} />
           </div>
+
           <h3>{t("noSavedPosts")}</h3>
+
           <p>{t("savedPostsEmptyHelp")}</p>
+
           {onBack && (
             <button className="ps-primary" onClick={onBack}>
               {t("exploreCommunity")}
@@ -76,7 +93,10 @@ export default function SavedPosts({
                   </div>
 
                   <div>
-                    <strong>{post.author || post.name || t("communityMember")}</strong>
+                    <strong>
+                      {post.author || post.name || t("communityMember")}
+                    </strong>
+
                     <small>
                       {post.date || post.createdAt || t("recentlyShared")}
                     </small>
@@ -84,19 +104,26 @@ export default function SavedPosts({
                 </div>
 
                 <p className="saved-description">
-                  {post.description || post.text || post.content || t("noDescription")}
+                  {post.description ||
+                    post.text ||
+                    post.content ||
+                    t("noDescription")}
                 </p>
 
                 <div className="saved-card-footer">
                   <span>
-                    <Heart size={14} /> {post.likes || 0}
+                    <Heart size={14} />
+                    {post.likes || 0}
                   </span>
+
                   <span>
-                    <MessageCircle size={14} /> {post.comments || 0}
+                    <MessageCircle size={14} />
+                    {post.comments || 0}
                   </span>
 
                   <button onClick={() => unsave(post.id)}>
-                    <BookmarkX size={15} /> {t("unsave")}
+                    <BookmarkX size={15} />
+                    {t("unsave")}
                   </button>
                 </div>
               </div>
