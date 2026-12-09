@@ -4,14 +4,14 @@ import {
   Activity, ArrowRight, Archive, ArchiveRestore, Bell, Bookmark,
   BriefcaseBusiness, Check, CheckCircle2, ChevronDown,
   CircleUserRound, Compass, FileText, Filter, Heart, Home,
-  LogOut, MapPin, Menu, MessageCircle, Moon, Plus, Search,
+  Languages, LogOut, MapPin, Menu, MessageCircle, Moon, Plus, Search,
   Send, Settings, ShieldCheck, Sparkles, Star, Sun, Users,
   Wrench, X
 } from "lucide-react";
-
 import ProfileSettings from "./components/profile/ProfileSettings";
 import SavedPosts from "./components/profile/SavedPosts";
 import BookmarkButton from "./components/profile/BookmarkButton";
+import { LanguageProvider, useLanguage } from "./language";
 
 const STORAGE = {
   users: "mic_users_v1",
@@ -55,10 +55,19 @@ function initials(name = "ApanaSphere Member") {
 }
 
 export default function App() {
+  return (
+    <LanguageProvider>
+      <AppContent />
+    </LanguageProvider>
+  );
+}
+
+function AppContent() {
+  const { language, changeLanguage, t } = useLanguage();
+  const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
   const [theme, setTheme] = useState(
   () => localStorage.getItem("apanasphere-theme") || "light"
 );
-
 useEffect(() => {
   document.documentElement.setAttribute("data-theme", theme);
   localStorage.setItem("apanasphere-theme", theme);
@@ -517,9 +526,15 @@ if (providerUser) {
       <main className="main-area">
         <header className="topbar">
           <button className="header-brand" onClick={() => navigate("Overview")} aria-label="ApanaSphere home"><img className="brand-logo" src="/apanasphere-logo.jpg" alt="ApanaSphere" /></button>
-          <div className="topbar-heading"><span className="eyebrow">{isAdmin ? "ADMIN MODULE" : isProvider ? "WORK MODULE" : "YOUR COMMUNITY"}</span><h1>{page}</h1></div>
+          <div className="topbar-heading"><span className="eyebrow">{isAdmin ? "ADMIN MODULE" : isProvider ? "WORK MODULE" : "YOUR COMMUNITY"}</span><h1>{({
+  "Overview": t("overview"),
+  "Community": t("community"),
+  "Discover work & services": t("discover"),
+  "My bookings": t("bookings"),
+  "Profile": t("profile")
+}[page] || page)}</h1></div>
           <div className="topbar-tools">
-            {page === "Discover work & services" && <label className="top-search"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search services, people, city..."/></label>}
+            {page === "Discover work & services" && <label className="top-search"><Search size={17}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder={t("search")}/></label>}
            <button
   className="icon-button theme-toggle"
   onClick={toggleTheme}
@@ -528,12 +543,63 @@ if (providerUser) {
 >
   {theme === "light" ? <Moon size={19} /> : <Sun size={19} />}
 </button>
+
+<div className="language-wrapper">
+  <button
+    className="icon-button language-button"
+    onClick={() => setLanguageMenuOpen(prev => !prev)}
+    title="Change language"
+    aria-label="Change language"
+  >
+    <Languages size={19} />
+  </button>
+
+  {languageMenuOpen && (
+    <div className="language-dropdown">
+      <strong>Choose Language</strong>
+
+      <button
+        className={language === "en" ? "selected" : ""}
+        onClick={() => {
+          changeLanguage("en");
+          setLanguageMenuOpen(false);
+        }}
+      >
+        <span>English</span>
+        {language === "en" && <Check size={16} />}
+      </button>
+
+      <button
+        className={language === "hi" ? "selected" : ""}
+        onClick={() => {
+          changeLanguage("hi");
+          setLanguageMenuOpen(false);
+        }}
+      >
+        <span>हिन्दी</span>
+        {language === "hi" && <Check size={16} />}
+      </button>
+
+      <button
+        className={language === "gu" ? "selected" : ""}
+        onClick={() => {
+          changeLanguage("gu");
+          setLanguageMenuOpen(false);
+        }}
+      >
+        <span>ગુજરાતી</span>
+        {language === "gu" && <Check size={16} />}
+      </button>
+    </div>
+  )}
+</div>
+
           <div className="notification-wrapper">
   <button
     className="icon-button notification-button"
     onClick={() => setNotificationsOpen(prev => !prev)}
-    aria-label="Notifications"
-    title="Notifications"
+    aria-label={t("notifications")}
+title={t("notifications")}
   >
     <Bell size={19} />
 
@@ -708,20 +774,28 @@ onProfileUpdate={handleProfileUpdate}
         onClick={() => navigate(label)}
       >
         <Icon size={19} />
-        <span>
-          {label === "Discover work & services" ? "Discover"
-            : label === "My work listings" ? "My Work"
-            : label === "User management" ? "Users"
-            : label === "Work moderation" ? "Moderate"
-            : label}
-        </span>
+       
+<span>
+  {({
+    "Overview": t("overview"),
+    "Community": t("community"),
+    "Discover work & services": t("discover"),
+    "My bookings": t("bookings"),
+    "Profile": t("profile"),
+    "My work listings": t("myWork"),
+    "User management": t("users"),
+    "Work moderation": t("moderation"),
+    "Bookings": t("bookings")
+  })[label] || label}
+</span>
+
       </button>
 {label === "Community" && !isAdmin && (
   <button
     className="bottom-nav-create"
     onClick={() => setShowPost(true)}
-    aria-label="Create post"
-    title="Create post"
+   aria-label={t("createPost")}
+title={t("createPost")}
   >
     <Plus size={23} />
   </button>
@@ -806,34 +880,202 @@ function AuthScreen({ mode, setMode, form, setForm, error, onSubmit }) {
   </div>;
 }
 
-function Overview({ user, users, provider, admin, posts, services, bookings, onNavigate, onPost, onList, onBook }) {
-  const mine = bookings.filter(item => item.customerEmail === user.email || item.provider === user.name);
-  return <div className="page-stack">
-    <section className="welcome-hero">
-      <div className="hero-copy"><span className="eyebrow light-eyebrow">{admin ? "PLATFORM CONTROL" : provider ? "YOUR WORK MODULE" : "YOUR COMMUNITY, YOUR OPPORTUNITIES"}</span><h2>{admin ? "Keep the ApanaSphere community moving." : `Welcome, ${user.name.split(" ")[0]}.`}</h2><p>{admin ? "A clear view of members, service listings and booking activity." : provider ? "Showcase your work, connect with customers and manage requests in one place." : "Connect with people, discover local services and grow together."}</p><button className="hero-button" onClick={() => onNavigate(admin ? "User management" : provider ? "My work listings" : "Community")}>{admin ? "Manage platform" : provider ? "Manage my services" : "Explore community"}<ArrowRight size={16}/></button></div>
-      <div className="hero-art" aria-hidden="true"><div className="hero-orbit orbit-one"/><div className="hero-orbit orbit-two"/><div className="hero-symbol-large">M</div><div className="hero-float float-top"><Users size={17}/><span>Community</span></div><div className="hero-float float-bottom"><BriefcaseBusiness size={17}/><span>Opportunities</span></div></div>
-    </section>
-    <div className="section-heading"><div><span className="eyebrow">AT A GLANCE</span><h2>Your overview</h2><p>Useful activity from across your ApanaSphere workspace.</p></div></div>
-    <div className="metric-grid">
-      <Metric icon={Users} label={admin ? "Registered members" : "Community posts"} value={admin ? users.length : posts.length} note={admin ? "Across all modules" : "Shared by members"}/>
-      <Metric icon={BriefcaseBusiness} label="Active services" value={services.filter(item => item.status === "active").length} note="Available to discover"/>
-      <Metric icon={FileText} label="Booking requests" value={admin ? bookings.length : mine.length} note="Track service requests"/>
-      <Metric icon={Activity} label="Your module" value={admin ? "Admin" : provider ? "Work" : "User"} note="Your current module"/>
-    </div>
-    <div className="section-heading section-heading-spaced"><div><span className="eyebrow">GET STARTED</span><h2>Quick actions</h2><p>Pick up where you want to make progress.</p></div></div>
-    <div className="action-grid">
-      {!admin && !provider && <ActionCard icon={Users} title="Visit community" text="Share updates and connect with members." onClick={() => onNavigate("Community")}/>}
-      <ActionCard icon={Compass} title="Discover work & services" text="Find local professionals and useful services." onClick={() => onNavigate("Discover work & services")}/>
-      {provider && <ActionCard icon={Plus} title="Publish a service" text="Add your service listing to the marketplace." onClick={onList}/>}
-      {!provider && !admin && <ActionCard icon={FileText} title="My bookings" text="Check your service request status." onClick={() => onNavigate("My bookings")}/>}
-      {admin && <ActionCard icon={ShieldCheck} title="User management" text="Review members and their module access." onClick={() => onNavigate("User management")}/>}
-      {admin && <ActionCard icon={BriefcaseBusiness} title="Work moderation" text="Review and manage published listings." onClick={() => onNavigate("Work moderation")}/>}
-      {provider && <ActionCard icon={FileText} title="Booking requests" text="Review requests from customers." onClick={() => onNavigate("My bookings")}/>}
-    </div>
-    <div className="section-heading section-heading-spaced"><div><span className="eyebrow">COMMUNITY PICKS</span><h2>Explore what’s happening</h2><p>Local services and community updates.</p></div><button className="text-button" onClick={() => onNavigate("Discover work & services")}>Explore all <ArrowRight size={15}/></button></div>
-    <div className="preview-grid">{services.filter(item => item.status === "active").slice(0,3).map(service => <article className="preview-card" key={service.id}><div className="preview-image">{service.image ? <img src={service.image} alt=""/> : <div className="image-placeholder"><BriefcaseBusiness/></div>}<span>{service.category}</span></div><div className="preview-copy"><h3>{service.title}</h3><p><MapPin size={13}/>{service.city} · {service.provider}</p><strong>{money(service.price)} <small>starting</small></strong><button className="subtle-button" onClick={() => onBook(service)}>Request service <ArrowRight size={14}/></button></div></article>)}</div>
-  </div>;
-}
+
+  function Overview({ user, users, provider, admin, posts, services, bookings, onNavigate, onPost, onList, onBook }) {
+    const { t } = useLanguage();
+    const mine = bookings.filter(item => item.customerEmail === user.email || item.provider === user.name);
+
+    return (
+      <div className="page-stack">
+        <section className="welcome-hero">
+          <div className="hero-copy">
+            <span className="eyebrow light-eyebrow">
+              {admin ? t("platformControl") : provider ? t("workModule") : t("communityOpportunities")}
+            </span>
+
+            <h2>
+              {admin
+                ? t("adminHeroTitle")
+                : <>{t("welcomeUser")} {user.name.split(" ")[0]}.</>}
+            </h2>
+
+            <p>
+              {admin ? t("adminHeroText") : provider ? t("providerHeroText") : t("userHeroText")}
+            </p>
+
+            <button
+              className="hero-button"
+              onClick={() => onNavigate(admin ? "User management" : provider ? "My work listings" : "Community")}
+            >
+              {admin ? t("managePlatform") : provider ? t("manageServices") : t("exploreCommunity")}
+              <ArrowRight size={16}/>
+            </button>
+          </div>
+
+          <div className="hero-art" aria-hidden="true">
+            <div className="hero-orbit orbit-one"/>
+            <div className="hero-orbit orbit-two"/>
+            <div className="hero-symbol-large">M</div>
+            <div className="hero-float float-top">
+              <Users size={17}/>
+              <span>{t("community")}</span>
+            </div>
+            <div className="hero-float float-bottom">
+              <BriefcaseBusiness size={17}/>
+              <span>{t("discoverWorkServices")}</span>
+            </div>
+          </div>
+        </section>
+
+        <div className="section-heading">
+          <div>
+            <span className="eyebrow">{t("atAGlance")}</span>
+            <h2>{t("yourOverview")}</h2>
+            <p>{t("overviewDescription")}</p>
+          </div>
+        </div>
+
+        <div className="metric-grid">
+          <Metric
+            icon={Users}
+            label={admin ? t("registeredMembers") : t("communityPosts")}
+            value={admin ? users.length : posts.length}
+            note={admin ? t("allModules") : t("sharedByMembers")}
+          />
+
+          <Metric
+            icon={BriefcaseBusiness}
+            label={t("activeServices")}
+            value={services.filter(item => item.status === "active").length}
+            note={t("availableToDiscover")}
+          />
+
+          <Metric
+            icon={FileText}
+            label={t("bookingRequests")}
+            value={admin ? bookings.length : mine.length}
+            note={t("trackRequests")}
+          />
+
+          <Metric
+            icon={Activity}
+            label={t("yourModule")}
+            value={admin ? t("admin") : provider ? t("work") : t("user")}
+            note={t("currentModule")}
+          />
+        </div>
+
+        <div className="section-heading section-heading-spaced">
+          <div>
+            <span className="eyebrow">{t("getStarted")}</span>
+            <h2>{t("quickActions")}</h2>
+            <p>{t("quickActionsText")}</p>
+          </div>
+        </div>
+
+        <div className="action-grid">
+          {!admin && !provider && (
+            <ActionCard
+              icon={Users}
+              title={t("visitCommunity")}
+              text={t("visitCommunityText")}
+              onClick={() => onNavigate("Community")}
+            />
+          )}
+
+          <ActionCard
+            icon={Compass}
+            title={t("discoverWorkServices")}
+            text={t("discoverWorkText")}
+            onClick={() => onNavigate("Discover work & services")}
+          />
+
+          {provider && (
+            <ActionCard
+              icon={Plus}
+              title={t("publishService")}
+              text={t("publishServiceText")}
+              onClick={onList}
+            />
+          )}
+
+          {!provider && !admin && (
+            <ActionCard
+              icon={FileText}
+              title={t("myBookings")}
+              text={t("myBookingsText")}
+              onClick={() => onNavigate("My bookings")}
+            />
+          )}
+
+          {admin && (
+            <ActionCard
+              icon={ShieldCheck}
+              title={t("userManagement")}
+              text={t("userManagementText")}
+              onClick={() => onNavigate("User management")}
+            />
+          )}
+
+          {admin && (
+            <ActionCard
+              icon={BriefcaseBusiness}
+              title={t("workModeration")}
+              text={t("workModerationText")}
+              onClick={() => onNavigate("Work moderation")}
+            />
+          )}
+
+          {provider && (
+            <ActionCard
+              icon={FileText}
+              title={t("bookingRequestsTitle")}
+              text={t("bookingRequestsText")}
+              onClick={() => onNavigate("My bookings")}
+            />
+          )}
+        </div>
+
+        <div className="section-heading section-heading-spaced">
+          <div>
+            <span className="eyebrow">{t("communityPicks")}</span>
+            <h2>{t("exploreHappening")}</h2>
+            <p>{t("localUpdates")}</p>
+          </div>
+
+          <button
+            className="text-button"
+            onClick={() => onNavigate("Discover work & services")}
+          >
+            {t("exploreAll")} <ArrowRight size={15}/>
+          </button>
+        </div>
+
+        <div className="preview-grid">
+          {services.filter(item => item.status === "active").slice(0, 3).map(service => (
+            <article className="preview-card" key={service.id}>
+              <div className="preview-image">
+                {service.image
+                  ? <img src={service.image} alt=""/>
+                  : <div className="image-placeholder"><BriefcaseBusiness/></div>}
+                <span>{service.category}</span>
+              </div>
+
+              <div className="preview-copy">
+                <h3>{service.title}</h3>
+                <p><MapPin size={13}/>{service.city} · {service.provider}</p>
+                <strong>{money(service.price)} <small>{t("starting")}</small></strong>
+                <button className="subtle-button" onClick={() => onBook(service)}>
+                  {t("requestService")} <ArrowRight size={14}/>
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
 
 function Metric({ icon: Icon, label, value, note }) {
   return <article className="metric-card"><div className="metric-icon"><Icon size={19}/></div><span>{label}</span><strong>{value}</strong><small>{note}</small></article>;
@@ -858,6 +1100,7 @@ function Community({
   onArchivePost,
   onRestorePost
 }) {
+  const { t } = useLanguage();
   const [openPostMenu, setOpenPostMenu] = useState(null);
   useEffect(() => {
   if (!highlightedPostId) return;
@@ -916,7 +1159,7 @@ function Community({
       alert("Unable to share this post. Please try again.");
     }
   }
-}; return <div className="community-layout"><div className="community-main"><div className="community-intro"><div><span className="eyebrow">APANASPHERE COMMUNITY</span><h2>Share your world</h2><p>Moments, ideas and opportunities from your community.</p></div><button className="primary-button" onClick={onPost}><Plus size={17}/> Create post</button></div><div className="composer-card"><div className="avatar">{initials(user.name)}</div><button onClick={onPost}>What's happening, {user.name.split(" ")[0]}?</button><button className="composer-photo" onClick={onPost}><Plus size={16}/> Photo</button></div>{posts.filter(post => !post.archived).map(post => <article
+}; return <div className="community-layout"><div className="community-main"><div className="community-intro"><div><span className="eyebrow">APANASPHERE COMMUNITY</span><h2>{t("shareWorld")}</h2><p>Moments, ideas and opportunities from your community.</p></div><button className="primary-button" onClick={onPost}><Plus size={17}/>{t("createPost")}</button></div><div className="composer-card"><div className="avatar">{initials(user.name)}</div><button onClick={onPost}>What's happening, {user.name.split(" ")[0]}?</button><button className="composer-photo" onClick={onPost}><Plus size={16}/> Photo</button></div>{posts.filter(post => !post.archived).map(post => <article
   className="post-card"
   id={`post-${post.id}`}
   key={post.id}

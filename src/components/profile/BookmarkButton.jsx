@@ -1,15 +1,16 @@
-
 import React, { useEffect, useState } from "react";
 import { Bookmark } from "lucide-react";
 import {
   isPostSaved,
   toggleSavedPost
 } from "./profileStorage";
+import { useLanguage } from "../../language";
 
 export default function BookmarkButton({
   post,
   currentUserId = "guest"
 }) {
+  const { t } = useLanguage();
   const [saved, setSaved] = useState(() =>
     isPostSaved(currentUserId, post.id)
   );
@@ -34,11 +35,11 @@ export default function BookmarkButton({
       type="button"
       onClick={handleBookmark}
       className={`apana-bookmark-button ${saved ? "is-saved" : ""}`}
-      aria-label={saved ? "Remove saved post" : "Save post"}
-      title={saved ? "Remove from saved posts" : "Save post"}
+      aria-label={saved ? t("removeSavedPost") : t("savePost")}
+      title={saved ? t("removeFromSaved") : t("savePost")}
     >
       <Bookmark size={17} fill={saved ? "currentColor" : "none"} />
-      <span>{saved ? "Saved" : "Save"}</span>
+      <span>{saved ? t("saved") : t("save")}</span>
     </button>
   );
 }

@@ -13,15 +13,16 @@ import {
 } from "./profileStorage";
 
 import "./../../styles/profile-settings.css";
+import { useLanguage } from "../../language";
 
 const sections = [
-  { id: "edit", label: "Edit Profile", icon: UserRound },
-  { id: "photo", label: "Profile Photo", icon: Camera },
-  { id: "security", label: "Account Security", icon: ShieldCheck },
-  { id: "privacy", label: "Privacy Settings", icon: Eye },
-  { id: "saved", label: "Saved Posts", icon: Bookmark },
-  { id: "archived", label: "Archived Posts", icon: Archive },
-  { id: "delete", label: "Delete Account", icon: Trash2 }
+  { id: "edit", label: "editProfile", icon: UserRound },
+  { id: "photo", label: "profilePhoto", icon: Camera },
+  { id: "security", label: "accountSecurity", icon: ShieldCheck },
+  { id: "privacy", label: "privacySettings", icon: Eye },
+  { id: "saved", label: "savedPosts", icon: Bookmark },
+  { id: "archived", label: "archivedPosts", icon: Archive },
+  { id: "delete", label: "deleteAccount", icon: Trash2 }
 ];
 
 const defaultAvatar =
@@ -38,6 +39,7 @@ export default function ProfileSettings({
   onRestorePost = () => {}
 }) {
   const [activeTab, setActiveTab] = useState("edit");
+  const { t } = useLanguage();
   const [profile, setProfile] = useState(() =>
     getProfile(currentUserId, {
       fullName: user.fullName || user.name || "",
@@ -303,9 +305,9 @@ export default function ProfileSettings({
       <div className="ps-container">
         <header className="ps-header">
           <div>
-            <span className="ps-eyebrow">APANASPHERE ACCOUNT</span>
-            <h2>Profile Settings</h2>
-            <p>Manage your profile, security and preferences.</p>
+            <span className="ps-eyebrow">{t("account")}</span>
+            <h2>{t("profileSettings")}</h2>
+            <p>{t("manageProfile")}</p>
           </div>
 
           <button className="ps-close" onClick={closeSettings}>
@@ -340,7 +342,7 @@ export default function ProfileSettings({
 }}
                   >
                     <Icon size={17} />
-                    {item.label}
+                   {t(item.label)}
                   </button>
                 );
               })}
@@ -348,8 +350,8 @@ export default function ProfileSettings({
 
             <div className="ps-sidebar-note">
               <ShieldCheck size={18} />
-              <strong>Your account, your control.</strong>
-              <span>Keep your information accurate and secure.</span>
+              <strong>{t("accountControl")}</strong>
+              <span>{t("keepInformation")}</span>
             </div>
           </aside>
 
@@ -369,13 +371,13 @@ export default function ProfileSettings({
             {activeTab === "edit" && (
               <section>
                 <div className="ps-section-heading">
-                  <h3>Personal information</h3>
+                  <h3>	{t("personalInformation")}</h3>
                   <p>Update the details shown on your ApanaSphere profile.</p>
                 </div>
 
                 <div className="ps-form-grid">
                   <label>
-                    Full name
+                    {t("fullName")}
                     <span className="ps-input-icon">
                       <UserRound size={16} />
                       <input
@@ -387,7 +389,7 @@ export default function ProfileSettings({
                   </label>
 
                   <label>
-                    Email address
+                    	{t("emailAddress")}
                     <span className="ps-input-icon">
                       <Mail size={16} />
                       <input
@@ -400,7 +402,7 @@ export default function ProfileSettings({
                   </label>
 
                   <label>
-                    Phone number
+                   {t("phoneNumber")}
                     <span className="ps-input-icon">
                       <Phone size={16} />
                       <input
@@ -413,7 +415,7 @@ export default function ProfileSettings({
                   </label>
 
                   <label>
-                    Location
+                  {t("location")}
                     <span className="ps-input-icon">
                       <MapPin size={16} />
                       <input
@@ -426,7 +428,7 @@ export default function ProfileSettings({
                 </div>
 
                 <label className="ps-full-label">
-                  About / Bio
+                  {t("aboutBio")}
                   <textarea
                     rows="5"
                     maxLength={300}
@@ -439,7 +441,7 @@ export default function ProfileSettings({
 
                 <div className="ps-footer-actions">
                   <button className="ps-primary" onClick={handleSaveProfile}>
-                    <Save size={16} /> Update Profile
+                    <Save size={16} /> {t("updateProfile")}
                   </button>
                 </div>
               </section>
@@ -448,7 +450,7 @@ export default function ProfileSettings({
             {activeTab === "photo" && (
               <section>
                 <div className="ps-section-heading">
-                  <h3>Profile photo</h3>
+                  <h3> {t("profilePhotoTitle")}</h3>
                   <p>Choose a clear photo so people can recognise you.</p>
                 </div>
 
@@ -462,14 +464,14 @@ export default function ProfileSettings({
                   </div>
 
                   <div className="ps-photo-info">
-                    <h4>Photo preview</h4>
+                    <h4>{t("photoPreview")}</h4>
                     <p>JPG, JPEG, PNG or WEBP. Maximum size 2 MB.</p>
 
                     <button
                       className="ps-primary"
                       onClick={() => fileRef.current?.click()}
                     >
-                      <Upload size={16} /> Upload new photo
+                      <Upload size={16} /> {t("uploadNewPhoto")}
                     </button>
 
                     <input
@@ -481,7 +483,7 @@ export default function ProfileSettings({
                     />
 
                     <button className="ps-secondary" onClick={removePhoto}>
-                      <Trash2 size={15} /> Remove photo
+                      <Trash2 size={15} />  {t("removePhoto")}
                     </button>
                   </div>
                 </div>
@@ -513,20 +515,20 @@ export default function ProfileSettings({
             {activeTab === "security" && (
               <section>
                 <div className="ps-section-heading">
-                  <h3>Account security</h3>
+                  <h3>{t("accountSecurityTitle")}</h3>
                   <p>Manage your password and account information.</p>
                 </div>
 
                 <div className="ps-security-card">
                   <ShieldCheck size={24} />
                   <div>
-                    <strong>Change password</strong>
+                    <strong>{t("changePassword")}</strong>
                     <p>Use your current password to set a new one.</p>
                   </div>
                 </div>
 
                 <label className="ps-full-label">
-                  Current password
+                  {t("currentPassword")}
                   <input
                     type={showPasswords ? "text" : "password"}
                     value={passwords.current}
@@ -537,7 +539,7 @@ export default function ProfileSettings({
                 </label>
 
                 <label className="ps-full-label">
-                  New password
+                {t("newPassword")}
                   <input
                     type={showPasswords ? "text" : "password"}
                     value={passwords.next}
@@ -548,7 +550,7 @@ export default function ProfileSettings({
                 </label>
 
                 <label className="ps-full-label">
-                  Confirm new password
+                 {t("confirmNewPassword")}
                   <input
                     type={showPasswords ? "text" : "password"}
                     value={passwords.confirm}
@@ -567,11 +569,11 @@ export default function ProfileSettings({
                 </button>
 
                 <button className="ps-primary" onClick={changePassword}>
-                  <LockKeyhole size={16} /> Update Password
+                  <LockKeyhole size={16} /> {t("updatePassword")}
                 </button>
 
                 <div className="ps-account-info">
-                  <h4>Account information</h4>
+                  <h4>{t("accountInformation")}</h4>
                   <p><b>Name:</b> {profile.fullName || "Not set"}</p>
                   <p><b>Email:</b> {profile.email || "Not set"}</p>
                   <p><b>User ID:</b> {String(currentUserId)}</p>
@@ -611,18 +613,18 @@ export default function ProfileSettings({
             {activeTab === "saved" && (
               <section>
                 <div className="ps-section-heading">
-                  <h3>Saved posts</h3>
+                  <h3>{t("savedPosts")}</h3>
                   <p>Your bookmarked community posts are available here.</p>
                 </div>
                 <div className="ps-saved-placeholder">
                   <Bookmark size={25} />
-                  <strong>Open your Saved Posts</strong>
+                  <strong>{t("openSavedPosts")}</strong>
                   <p>View and manage posts you have bookmarked.</p>
                   <button
                     className="ps-primary"
                     onClick={onOpenSavedPosts}
                   >
-                    View Saved Posts
+                    {t("viewSavedPosts")}
                   </button>
                 </div>
               </section>
@@ -630,7 +632,7 @@ export default function ProfileSettings({
             {activeTab === "archived" && (
   <section>
     <div className="ps-section-heading">
-      <h3>Archived Posts</h3>
+      <h3>A{t("archivedPosts")}</h3>
       <p>Your archived community posts are private to you. You can restore them anytime.</p>
     </div>
 
@@ -638,7 +640,7 @@ export default function ProfileSettings({
       {archivedPosts.length === 0 ? (
         <div className="ps-saved-placeholder">
           <Archive size={25} />
-          <strong>No archived posts yet</strong>
+          <strong>{t("noArchivedPosts")}</strong>
           <p>Posts you archive from the Community will appear here.</p>
         </div>
       ) : (
@@ -676,7 +678,7 @@ export default function ProfileSettings({
               onClick={() => onRestorePost(post.id)}
             >
               <ArchiveRestore size={16} />
-              Restore Post
+              {t("restorePost")}
             </button>
           </article>
         ))
@@ -689,7 +691,7 @@ export default function ProfileSettings({
               <section>
                 <div className="ps-danger-card">
                   <Trash2 size={25} />
-                  <h3>Delete your account</h3>
+                  <h3>{t("deleteAccount")}</h3>
                   <p>
                     Account deletion is permanent. Your profile and account
                     data may become unavailable. This action must be handled
@@ -719,7 +721,7 @@ export default function ProfileSettings({
                   className="ps-delete-button"
                   onClick={handleDelete}
                 >
-                  <Trash2 size={16} /> Permanently Delete Account
+                  <Trash2 size={16} /> {t("permanentlyDelete")}
                 </button>
               </section>
             )}

@@ -1,4 +1,3 @@
-
 import React, { useEffect, useState } from "react";
 import { Bookmark, BookmarkX, Heart, MessageCircle, ArrowLeft } from "lucide-react";
 import {
@@ -7,11 +6,13 @@ import {
 } from "./profileStorage";
 
 import "./../../styles/profile-settings.css";
+import { useLanguage } from "../../language";
 
 export default function SavedPosts({
   currentUserId = "guest",
   onBack
 }) {
+  const { t } = useLanguage();
   const [posts, setPosts] = useState(() =>
     getSavedPosts(currentUserId)
   );
@@ -29,14 +30,14 @@ export default function SavedPosts({
     <div className="saved-page">
       <div className="saved-heading">
         <div>
-          <span className="ps-eyebrow">YOUR COLLECTION</span>
-          <h2>Saved Posts</h2>
-          <p>All the community posts you have bookmarked.</p>
+          <span className="ps-eyebrow">{t("savedCollection")}</span>
+          <h2>{t("savedPosts")}</h2>
+          <p>{t("allBookmarkedPosts")}</p>
         </div>
 
         {onBack && (
           <button className="ps-secondary" onClick={onBack}>
-            <ArrowLeft size={16} /> Back
+            <ArrowLeft size={16} /> {t("back")}
           </button>
         )}
       </div>
@@ -46,13 +47,11 @@ export default function SavedPosts({
           <div className="saved-empty-icon">
             <Bookmark size={32} />
           </div>
-          <h3>No saved posts yet</h3>
-          <p>
-            When you bookmark a community post, it will appear here.
-          </p>
+          <h3>{t("noSavedPosts")}</h3>
+          <p>{t("savedPostsEmptyHelp")}</p>
           {onBack && (
             <button className="ps-primary" onClick={onBack}>
-              Explore Community
+              {t("exploreCommunity")}
             </button>
           )}
         </div>
@@ -64,7 +63,7 @@ export default function SavedPosts({
                 <img
                   className="saved-post-image"
                   src={post.image}
-                  alt="Saved post"
+                  alt={t("savedPostImage")}
                 />
               )}
 
@@ -77,15 +76,15 @@ export default function SavedPosts({
                   </div>
 
                   <div>
-                    <strong>{post.author || post.name || "Community member"}</strong>
+                    <strong>{post.author || post.name || t("communityMember")}</strong>
                     <small>
-                      {post.date || post.createdAt || "Recently shared"}
+                      {post.date || post.createdAt || t("recentlyShared")}
                     </small>
                   </div>
                 </div>
 
                 <p className="saved-description">
-                  {post.description || post.text || post.content || "No description available."}
+                  {post.description || post.text || post.content || t("noDescription")}
                 </p>
 
                 <div className="saved-card-footer">
@@ -97,7 +96,7 @@ export default function SavedPosts({
                   </span>
 
                   <button onClick={() => unsave(post.id)}>
-                    <BookmarkX size={15} /> Unsave
+                    <BookmarkX size={15} /> {t("unsave")}
                   </button>
                 </div>
               </div>
