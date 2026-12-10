@@ -4,7 +4,7 @@ import {
   Activity, ArrowRight, Archive, ArchiveRestore, Bell, Bookmark,
   BriefcaseBusiness, Check, CheckCircle2, ChevronDown,
   CircleUserRound, Compass, FileText, Filter, Heart, Home,
-  Languages, LogOut, MapPin, Menu, MessageCircle, Moon, Plus, Search,
+  Languages, Layers, LogOut, MapPin, Menu, MessageCircle, Moon, Plus, Search,
   Send, Settings, ShieldCheck, Sparkles, Star, Sun, Users,
   Wrench, X
 } from "lucide-react";
@@ -96,6 +96,7 @@ const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [authMode, setAuthMode] = useState("login");
   const [authError, setAuthError] = useState("");
   const [page, setPage] = useState("Community");
+  const [viewedProfileId, setViewedProfileId] = useState(null);
   const [sharedPostId, setSharedPostId] = useState(() => {
   const hash = window.location.hash;
   return hash.startsWith("#post-")
@@ -158,6 +159,49 @@ useEffect(() => {
   }, [toast]);
 
   const currentUser = session ? users.find(user => user.id === session.userId) : null;
+  
+function toggleFollow(targetId) {
+  if (!currentUser || !targetId || String(currentUser.id) === String(targetId)) return;
+
+  const target = String(targetId);
+  const existing = (currentUser.followingIds || currentUser.following || []).map(id => String(id));
+  const isFollowing = existing.includes(target);
+
+  // Update following list
+  setUsers(prev => prev.map(item => {
+    if (String(item.id) !== String(currentUser.id)) return item;
+
+    const currentFollowing = (item.followingIds || item.following || []).map(id => String(id));
+
+    const next = currentFollowing.includes(target)
+      ? currentFollowing.filter(id => id !== target)
+      : [...currentFollowing, target];
+
+    return { ...item, followingIds: next };
+  }));
+
+  // Notify only when someone follows, not when they unfollow
+  if (!isFollowing) {
+    const followedUser = users.find(item => String(item.id) === target);
+
+    if (followedUser) {
+      setNotifications(prev => [{
+        id: `follow-${currentUser.id}-${target}-${Date.now()}`,
+        recipientId: String(followedUser.id),
+        actorId: String(currentUser.id),
+        actorName: currentUser.name || currentUser.fullName || currentUser.email || "ApanaSphere Member",
+        actorPhoto: currentUser.photo || currentUser.profilePhoto || currentUser.avatar || "",
+        type: "follow",
+        title: "New Follower",
+        message: `${currentUser.name || currentUser.fullName || "Someone"} started following you.`,
+        page: "Profile",
+        read: false,
+        createdAt: new Date().toISOString()
+      }, ...prev]);
+    }
+  }
+}
+
   function handleProfileUpdate(updatedProfile) {
   setUsers(prev =>
     prev.map(item =>
@@ -196,6 +240,20 @@ useEffect(() => {
   
 function notify(message) {
   setToast(message);
+}
+function addNotification(recipientId, title, message, type, page, postId = null, extra = {}) {
+  setNotifications(prev => [{
+    id: crypto.randomUUID(),
+    recipientId: String(recipientId),
+    title,
+    message,
+    type,
+    page,
+    postId,
+    read: false,
+    createdAt: new Date().toISOString(),
+    ...extra
+  }, ...prev]);
 }
 
 function publishPost(event) {
@@ -266,7 +324,7 @@ function clearAllNotifications() {
     if (authMode === "register") {
       if (!authForm.name.trim()) return setAuthError("Please enter your name.");
       if (users.some(user => user.email.toLowerCase() === email)) return setAuthError("An account with this email already exists.");
-      const user = { id: crypto.randomUUID(), name: authForm.name.trim(), email, password: authForm.password, role: authForm.role, city: authForm.city.trim() || "Not added", createdAt: new Date().toISOString() };
+      const user = { id: crypto.randomUUID(), name: authForm.name.trim(), email, password: authForm.password, role: authForm.role, city: authForm.city.trim() || "Not added", followingIds: [], createdAt: new Date().toISOString() };
       setUsers(prev => [...prev, user]);
       setSession({ userId: user.id });
       setPage("Community");
@@ -586,12 +644,14 @@ const navItems = isAdmin
         { label: "Discover work & services", title: t("discoverWorkServices"), icon: Compass },
         { label: "My work listings", title: t("myWorkListings"), icon: BriefcaseBusiness },
         { label: "Community", title: t("community"), icon: Users },
+        { label: "Search", title: "Search users and workers", icon: Search },
         { label: "My bookings", title: t("myBookings"), icon: FileText },
         { label: "Profile", title: t("profile"), icon: CircleUserRound }
       ]
     : [
         { label: "Overview", title: t("overview"), icon: Home },
         { label: "Community", title: t("community"), icon: Users },
+        { label: "Search", title: "Search users and workers", icon: Search },
         { label: "Discover work & services", title: t("discoverWorkServices"), icon: Compass },
         { label: "My bookings", title: t("myBookings"), icon: FileText },
         { label: "Profile", title: t("profile"), icon: CircleUserRound }
@@ -719,135 +779,170 @@ return (
             )}
           </div>
 
-          {/* Notifications */}
-          <div className="notification-wrapper">
+        
+{/* Notifications */}
+<div className="notification-wrapper">
+  <button
+    className="icon-button notification-button"
+    onClick={() => setNotificationsOpen(prev => !prev)}
+    aria-label={t("notifications")}
+    title={t("notifications")}
+  >
+    <Bell size={19} />
+
+    {notifications.some(item =>
+      String(item.recipientId) === String(currentUser.id) && !item.read
+    ) && <i />}
+
+    {notifications.filter(item =>
+      String(item.recipientId) === String(currentUser.id) && !item.read
+    ).length > 0 && (
+      <span className="notification-count">
+        {notifications.filter(item =>
+          String(item.recipientId) === String(currentUser.id) && !item.read
+        ).length}
+      </span>
+    )}
+  </button>
+
+  {notificationsOpen && (
+    <div className="notification-panel">
+      <div className="notification-panel-header">
+        <div>
+          <strong>
+            {tx("Notifications", "सूचनाएं", "સૂચનાઓ")}
+          </strong>
+          <small>
+            {notifications.filter(item =>
+              String(item.recipientId) === String(currentUser.id) && !item.read
+            ).length}{" "}
+            {tx("unread", "अपठित", "વાંચ્યા વગરની")}
+          </small>
+        </div>
+
+        <button onClick={markAllNotificationsRead}>
+          {tx("Mark all read", "सभी पढ़े हुए करें", "બધાને વાંચેલા તરીકે ચિહ્નિત કરો")}
+        </button>
+      </div>
+
+      <div className="notification-list">
+        {notifications
+          .filter(item =>
+            String(item.recipientId) === String(currentUser.id)
+          )
+          .map(item => (
             <button
-              className="icon-button notification-button"
-              onClick={() => setNotificationsOpen(prev => !prev)}
-              aria-label={t("notifications")}
-              title={t("notifications")}
+              key={item.id}
+              className={`notification-item ${item.read ? "read" : "unread"}`}
+              onClick={() => {
+                markNotificationRead(item.id);
+                setNotificationsOpen(false);
+
+                // Follow notification: open follower's profile
+                if (item.type === "follow" && item.actorId) {
+                  setViewedProfileId(item.actorId);
+                  navigate("Profile");
+                  return;
+                }
+
+if (item.type === "follow" && item.actorId) {
+  setViewedProfileId(item.actorId);
+  navigate("Profile");
+  return;
+}
+
+                // Other notifications
+                if (item.postId) {
+                  setSharedPostId(item.postId);
+                }
+
+                navigate(item.page || "Overview");
+              }}
             >
-              <Bell size={19} />
+              
+                
+{item.type === "follow" ? (
+  <span className="notification-follow-avatar">
+    {item.actorPhoto ? (
+      <img
+        src={item.actorPhoto}
+        alt={item.actorName || "Follower"}
+      />
+    ) : (
+      (item.actorName || "U").charAt(0).toUpperCase()
+    )}
+  </span>
+) : (
+  <span className={`notification-icon ${item.type}`}>
+    {item.type === "like"
+      ? <Heart size={18} />
+      : item.type === "comment"
+        ? <MessageCircle size={18} />
+        : <FileText size={18} />}
+  </span>
+)}
 
-              {notifications.some(item =>
-                String(item.recipientId) === String(currentUser.id) && !item.read
-              ) && <i />}
 
-              {notifications.filter(item =>
-                String(item.recipientId) === String(currentUser.id) && !item.read
-              ).length > 0 && (
-                <span className="notification-count">
-                  {notifications.filter(item =>
-                    String(item.recipientId) === String(currentUser.id) && !item.read
-                  ).length}
-                </span>
+              <span className="notification-content">
+                
+<strong>
+  {item.type === "follow"
+    ? tx("New Follower", "नया फॉलोअर", "નવો ફોલોઅર")
+    : item.title === "New Like"
+      ? tx("New Like", "नया लाइक", "નવી લાઈક")
+      : item.title === "New Comment"
+        ? tx("New Comment", "नई टिप्पणी", "નવી ટિપ્પણી")
+        : item.title === "New Booking Request"
+          ? tx("New Booking Request", "नई बुकिंग रिक्वेस्ट", "નવી બુકિંગ વિનંતી")
+          : item.title === "Booking Update"
+            ? tx("Booking Update", "बुकिंग अपडेट", "બુકિંગ અપડેટ")
+            : item.title}
+</strong>
+
+
+                <small>{item.message}</small>
+
+                <small>
+                  {new Date(item.createdAt).toLocaleString(
+                    language === "hi" ? "hi-IN" :
+                    language === "gu" ? "gu-IN" : "en-IN"
+                  )}
+                </small>
+              </span>
+
+              {!item.read && (
+                <span className="notification-unread-dot" />
               )}
             </button>
+          ))}
 
-            {notificationsOpen && (
-              <div className="notification-panel">
-                <div className="notification-panel-header">
-                  <div>
-                    <strong>
-                      {tx("Notifications", "सूचनाएं", "સૂચનાઓ")}
-                    </strong>
-                    <small>
-                      {notifications.filter(item =>
-                        String(item.recipientId) === String(currentUser.id) && !item.read
-                      ).length}{" "}
-                      {tx("unread", "अपठित", "વાંચ્યા વગરની")}
-                    </small>
-                  </div>
-
-                  <button onClick={markAllNotificationsRead}>
-                    {tx("Mark all read", "सभी पढ़े हुए करें", "બધાને વાંચેલા તરીકે ચિહ્નિત કરો")}
-                  </button>
-                </div>
-
-                <div className="notification-list">
-                  {notifications
-                    .filter(item =>
-                      String(item.recipientId) === String(currentUser.id)
-                    )
-                    .map(item => (
-                      <button
-                        key={item.id}
-                        className={`notification-item ${item.read ? "read" : "unread"}`}
-                        onClick={() => {
-                          markNotificationRead(item.id);
-                          setNotificationsOpen(false);
-
-                          if (item.postId) {
-                            setSharedPostId(item.postId);
-                          }
-
-                          navigate(item.page || "Overview");
-                        }}
-                      >
-                        <span className={`notification-icon ${item.type}`}>
-                          {item.type === "like"
-                            ? <Heart size={18} />
-                            : item.type === "comment"
-                              ? <MessageCircle size={18} />
-                              : <FileText size={18} />}
-                        </span>
-
-                        <span className="notification-content">
-                          <strong>
-                            {item.title === "New Like"
-                              ? tx("New Like", "नया लाइक", "નવી લાઈક")
-                              : item.title === "New Comment"
-                                ? tx("New Comment", "नई टिप्पणी", "નવી ટિપ્પણી")
-                                : item.title === "New Booking Request"
-                                  ? tx("New Booking Request", "नई बुकिंग रिक्वेस्ट", "નવી બુકિંગ વિનંતી")
-                                  : item.title === "Booking Update"
-                                    ? tx("Booking Update", "बुकिंग अपडेट", "બુકિંગ અપડેટ")
-                                    : item.title}
-                          </strong>
-
-                          <small>{item.message}</small>
-
-                          <small>
-                            {new Date(item.createdAt).toLocaleString(
-                              language === "hi" ? "hi-IN" :
-                              language === "gu" ? "gu-IN" : "en-IN"
-                            )}
-                          </small>
-                        </span>
-
-                        {!item.read && (
-                          <span className="notification-unread-dot" />
-                        )}
-                      </button>
-                    ))}
-
-                  {notifications.filter(item =>
-                    String(item.recipientId) === String(currentUser.id)
-                  ).length === 0 && (
-                    <div className="notification-empty">
-                      <Bell size={25} />
-                      <strong>
-                        {tx("No notifications yet", "अभी कोई सूचना नहीं है", "હજુ સુધી કોઈ સૂચના નથી")}
-                      </strong>
-                      <small>
-                        {tx(
-                          "New likes, comments and booking updates will appear here.",
-                          "नए लाइक, कमेंट और बुकिंग अपडेट यहां दिखाई देंगे।",
-                          "નવી લાઈક્સ, ટિપ્પણીઓ અને બુકિંગ અપડેટ અહીં દેખાશે."
-                        )}
-                      </small>
-                    </div>
-                  )}
-                </div>
-
-                <div className="notification-panel-footer">
-                  <button onClick={clearAllNotifications}>
-                    {tx("Clear all notifications", "सभी सूचनाएं हटाएं", "બધી સૂચનાઓ દૂર કરો")}
-                  </button>
-                </div>
-              </div>
-            )}
+        {notifications.filter(item =>
+          String(item.recipientId) === String(currentUser.id)
+        ).length === 0 && (
+          <div className="notification-empty">
+            <Bell size={25} />
+            <strong>
+              {tx("No notifications yet", "अभी कोई सूचना नहीं है", "હજુ સુધી કોઈ સૂચના નથી")}
+            </strong>
+            <small>
+              {tx(
+                "New followers, likes, comments and booking updates will appear here.",
+                "नए फॉलोअर, लाइक, कमेंट और बुकिंग अपडेट यहां दिखाई देंगे।",
+                "નવા ફોલોઅર્સ, લાઈક્સ, ટિપ્પણીઓ અને બુકિંગ અપડેટ અહીં દેખાશે."
+              )}
+            </small>
           </div>
+        )}
+      </div>
+
+      <div className="notification-panel-footer">
+        <button onClick={clearAllNotifications}>
+          {tx("Clear all notifications", "सभी सूचनाएं हटाएं", "બધી સૂચનાઓ દૂર કરો")}
+        </button>
+      </div>
+    </div>
+  )}
+</div>
 
           {/* Profile */}
           <button
@@ -909,6 +1004,8 @@ return (
 
   {page === "Community" && (
     <Community
+      users={users}
+      onOpenProfile={(memberId) => { setViewedProfileId(memberId); navigate("Profile"); }}
       posts={posts}
       onLike={toggleLike}
       onPost={() => setShowPost(true)}
@@ -968,8 +1065,24 @@ return (
     />
   )}
 
+{page === "Search" && (
+  <PeopleSearch
+    users={users}
+    currentUser={currentUser}
+    onToggleFollow={toggleFollow}
+    onOpenProfile={id => {
+      setViewedProfileId(id);
+      navigate("Profile");
+    }}
+  />
+)}
+
   {page === "Profile" && (
     <ProfilePage
+      initialSelectedProfileId={viewedProfileId}
+      onBackToOwnProfile={() => setViewedProfileId(null)}
+      users={users}
+      onToggleFollow={toggleFollow}
       archivedPosts={posts.filter(post =>
         post.archived &&
         (post.authorId
@@ -978,12 +1091,18 @@ return (
       )}
       onRestorePost={restorePost}
       user={currentUser}
-      posts={posts.filter(item => item.author === currentUser.name)}
+      posts={posts}
       bookings={bookings.filter(item =>
-        item.customerEmail === currentUser.email
+        item.customerEmail === currentUser.email || item.provider === currentUser.name
       )}
       currentUserId={currentUser.id || currentUser.email}
       onProfileUpdate={handleProfileUpdate}
+      onLike={toggleLike}
+      openComments={openComments}
+      setOpenComments={setOpenComments}
+      commentDrafts={commentDrafts}
+      setCommentDrafts={setCommentDrafts}
+      onComment={addComment}
     />
   )}
 
@@ -1811,6 +1930,8 @@ function ActionCard({ icon: Icon, title, text, onClick }) {
 }
 
 function Community({
+  users = [],
+  onOpenProfile = () => {},
   posts,
   onLike,
   onPost,
@@ -1829,6 +1950,23 @@ function Community({
 }) {
   const { language, t } = useLanguage();
   const [openPostMenu, setOpenPostMenu] = useState(null);
+
+  // Match each feed post to its registered User or Worker profile.
+  const findPostAuthor = (post) => users.find(member =>
+    (post.authorId && String(member.id) === String(post.authorId)) ||
+    (post.authorEmail && String(member.email || "").toLowerCase() === String(post.authorEmail).toLowerCase()) ||
+    String(member.name || "").trim().toLowerCase() === String(post.author || "").trim().toLowerCase()
+  );
+
+  const renderMemberAvatar = (member, fallbackName, className = "avatar") => (
+    <div className={`${className} community-member-avatar`}>
+      {member?.photo ? (
+        <img src={member.photo} alt={`${member.name || fallbackName || "Member"} profile`} />
+      ) : (
+        initials(member?.name || fallbackName || "ApanaSphere Member")
+      )}
+    </div>
+  );
 
   const translations = {
     en: {
@@ -2002,7 +2140,7 @@ function Community({
         </div>
 
         <div className="composer-card">
-          <div className="avatar">{initials(user.name)}</div>
+          {renderMemberAvatar(user, user.name)}
 
           <button onClick={onPost}>
             {tx.happening}, {user.name.split(" ")[0]}?
@@ -2029,14 +2167,21 @@ function Community({
             }
           >
             <div className="post-author">
-              <div className="avatar">{initials(post.author)}</div>
-
-              <div>
-                <strong>{post.author}</strong>
-                <span>
-                  {post.role} · {post.city || tx.community}
+              <button
+                type="button"
+                className="community-author-profile-link"
+                onClick={() => {
+                  const member = findPostAuthor(post);
+                  if (member?.id && String(member.id) !== String(currentUserId)) onOpenProfile(member.id);
+                }}
+                aria-label={`Open ${post.author}'s profile`}
+              >
+                {renderMemberAvatar(findPostAuthor(post), post.author)}
+                <span className="community-author-copy">
+                  <strong>{post.author}</strong>
+                  <small>{post.role} · {post.city || tx.community}</small>
                 </span>
-              </div>
+              </button>
 
               {(post.authorId
                 ? String(post.authorId) === String(currentUserId)
@@ -2743,147 +2888,330 @@ function Bookings({ bookings, admin, provider, onUpdate }) {
 }
 
 
-function ProfilePage({
-  user,
-  posts,
-  bookings,
-  currentUserId,
-  onProfileUpdate,
-  archivedPosts = [],
-  onRestorePost = () => {}
-}) {
-  const { language } = useLanguage();
+function PeopleSearch({ users = [], currentUser, onToggleFollow, onOpenProfile }) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
 
-  const [showProfileSettings, setShowProfileSettings] = useState(false);
-  const [showSavedPosts, setShowSavedPosts] = useState(false);
-  const [showArchivedPosts, setShowArchivedPosts] = useState(false);
+  const people = users.filter(person => {
+    if (String(person.id) === String(currentUser?.id)) return false;
+    if (person.role === "admin") return false;
 
-  const translations = {
-    en: {
-      settings: "Settings",
-      posts: "Posts",
-      bookings: "Bookings",
-      admin: "Admin",
-      work: "Work",
-      user: "User",
-      module: "Module"
-    },
-    hi: {
-      settings: "सेटिंग्स",
-      posts: "पोस्ट",
-      bookings: "बुकिंग",
-      admin: "एडमिन",
-      work: "वर्क",
-      user: "यूज़र",
-      module: "मॉड्यूल"
-    },
-    gu: {
-      settings: "સેટિંગ્સ",
-      posts: "પોસ્ટ",
-      bookings: "બુકિંગ",
-      admin: "એડમિન",
-      work: "વર્ક",
-      user: "યુઝર",
-      module: "મોડ્યુલ"
-    }
-  };
+    const role = person.role === "services" ? "worker" : "user";
+    const name = (person.name || person.fullName || "").toLowerCase();
+    const city = (person.city || person.location || "").toLowerCase();
+    const searchText = query.toLowerCase();
 
-  const tx = translations[language] || translations.en;
-
-  if (showSavedPosts) {
     return (
-      <SavedPosts
-        currentUserId={currentUserId}
-        onBack={() => setShowSavedPosts(false)}
-      />
+      (filter === "all" || filter === role) &&
+      (!searchText || name.includes(searchText) || city.includes(searchText))
     );
-  }
+  });
+
+  const following = (currentUser?.followingIds || currentUser?.following || [])
+    .map(id => String(id));
 
   return (
-    <div className="profile-page">
-
-      <section className="profile-cover" />
-
-      <div className="profile-details">
-
-        <div className="avatar avatar-profile">
-          {user.photo ? (
-            <img
-              src={user.photo}
-              alt="Profile"
-              style={{
-                width: "100%",
-                height: "100%",
-                objectFit: "cover",
-                borderRadius: "50%"
-              }}
-            />
-          ) : (
-            initials(user.name)
-          )}
-        </div>
-
+    <div className="page-stack people-search-page">
+      <div className="section-heading">
         <div>
-          <h2>{user.name}</h2>
-          <p>{roleLabel(user.role)} · {user.city}</p>
-          <span>{user.email}</span>
+          <span className="eyebrow">DISCOVER PEOPLE</span>
+          <h2>Find Users & Workers</h2>
+          <p>Search people and follow their profiles.</p>
         </div>
-
-        <button
-          type="button"
-          className="profile-settings-trigger"
-          onClick={() => setShowProfileSettings(true)}
-        >
-          <Settings size={17}/>
-          {tx.settings}
-        </button>
-
       </div>
 
-      <div className="profile-stat-row">
-
-        <div>
-          <strong>{posts.length}</strong>
-          <span>{tx.posts}</span>
-        </div>
-
-        <div>
-          <strong>{bookings.length}</strong>
-          <span>{tx.bookings}</span>
-        </div>
-
-        <div>
-          <strong>
-            {user.role === "admin"
-              ? tx.admin
-              : user.role === "services"
-                ? tx.work
-                : tx.user}
-          </strong>
-          <span>{tx.module}</span>
-        </div>
-
-      </div>
-
-      {showProfileSettings && (
-        <ProfileSettings
-          user={user}
-          currentUserId={currentUserId}
-          onProfileUpdate={onProfileUpdate}
-          onClose={() => setShowProfileSettings(false)}
-          archivedPosts={archivedPosts}
-          onRestorePost={onRestorePost}
-          onOpenSavedPosts={() => {
-            setShowProfileSettings(false);
-            setShowSavedPosts(true);
-          }}
+      <label className="people-search-input">
+        <Search size={20} />
+        <input
+          type="search"
+          value={query}
+          onChange={event => setQuery(event.target.value)}
+          placeholder="Search by name or city..."
         />
-      )}
+      </label>
 
+      <div className="people-search-filters">
+        <button
+          className={filter === "all" ? "active" : ""}
+          onClick={() => setFilter("all")}
+        >
+          All
+        </button>
+        <button
+          className={filter === "user" ? "active" : ""}
+          onClick={() => setFilter("user")}
+        >
+          Users
+        </button>
+        <button
+          className={filter === "worker" ? "active" : ""}
+          onClick={() => setFilter("worker")}
+        >
+          Workers
+        </button>
+      </div>
+
+      <div className="people-search-results">
+        {people.map(person => {
+          const isFollowing = following.includes(String(person.id));
+          const name = person.name || person.fullName || "ApanaSphere Member";
+          const photo = person.photo || person.profilePhoto || person.avatar || "";
+          const isWorker = person.role === "services";
+
+          return (
+            <article className="people-search-card" key={person.id}>
+              <button
+                className="people-search-profile"
+                onClick={() => onOpenProfile(person.id)}
+              >
+                {photo ? (
+                  <img src={photo} alt={name} />
+                ) : (
+                  <span className="people-search-placeholder">
+                    {name.charAt(0).toUpperCase()}
+                  </span>
+                )}
+
+                <span className="people-search-info">
+                  <strong>{name}</strong>
+                  <small>{isWorker ? "Worker" : "User"}{person.city ? ` · ${person.city}` : ""}</small>
+                </span>
+              </button>
+
+              <button
+                className={`people-follow-button ${isFollowing ? "following" : ""}`}
+                onClick={() => onToggleFollow(person.id)}
+              >
+                {isFollowing ? "Following" : "Follow"}
+              </button>
+            </article>
+          );
+        })}
+
+        {people.length === 0 && (
+          <div className="notification-empty">
+            <Search size={25} />
+            <strong>No people found</strong>
+            <small>Try another name or select a different filter.</small>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
+function ProfilePage({
+  user, users = [], posts = [], bookings = [], currentUserId,
+  onProfileUpdate, onToggleFollow = () => {}, archivedPosts = [],
+  onRestorePost = () => {}, initialSelectedProfileId = null,
+  onBackToOwnProfile = () => {}, onLike = () => {},
+  openComments = {}, setOpenComments = () => {},
+  commentDrafts = {}, setCommentDrafts = () => {}, onComment = () => {}
+}) {
+  const { language } = useLanguage();
+  const [showProfileSettings, setShowProfileSettings] = useState(false);
+  const [showSavedPosts, setShowSavedPosts] = useState(false);
+  const [activeTab, setActiveTab] = useState("posts");
+  const [peopleSearch, setPeopleSearch] = useState("");
+  const [selectedProfileId, setSelectedProfileId] = useState(null);
+  const [selectedPostId, setSelectedPostId] = useState(null);
+  useEffect(() => {
+    setSelectedProfileId(initialSelectedProfileId || null);
+    setActiveTab("posts");
+  }, [initialSelectedProfileId]);
+
+  const words = {
+    en: ["Settings","Posts","Bookings","Admin","Work","User","Module","Followers","Following","Search","Follow","Follow back","Following","No people found.","No posts yet.","Back to profile"],
+    hi: ["सेटिंग्स","पोस्ट","बुकिंग","एडमिन","वर्क","यूज़र","मॉड्यूल","फॉलोअर्स","फॉलोइंग","खोजें","फॉलो करें","वापस फॉलो करें","फॉलोइंग","कोई यूज़र नहीं मिला।","अभी कोई पोस्ट नहीं है।","प्रोफाइल पर वापस"],
+    gu: ["સેટિંગ્સ","પોસ્ટ","બુકિંગ","એડમિન","વર્ક","યુઝર","મોડ્યુલ","ફોલોઅર્સ","ફોલોઇંગ","શોધો","ફોલો કરો","ફોલો બેક","ફોલોઇંગ","કોઈ સભ્ય મળ્યો નથી.","હજુ કોઈ પોસ્ટ નથી.","પ્રોફાઇલ પર પાછા"]
+  };
+  const [settings, postLabel, bookingLabel, adminLabel, workLabel, userLabel, moduleLabel,
+    followersLabel, followingLabel, searchLabel, followLabel, followBackLabel,
+    followingButtonLabel, noPeopleLabel, noPostsLabel, backLabel] = words[language] || words.en;
+
+  const myId = String(currentUserId ?? user.id);
+  const getIds = person => (person?.followingIds || person?.following || []).map(id => String(id));
+  const myFollowingIds = getIds(user);
+  const followers = users.filter(person => getIds(person).includes(myId));
+  const following = users.filter(person => myFollowingIds.includes(String(person.id)) && String(person.id) !== myId);
+  const selectedProfile = selectedProfileId ? users.find(person => String(person.id) === String(selectedProfileId)) : null;
+  const ownProfile = !selectedProfile;
+  const profileUser = selectedProfile || user;
+  const profileFollowers = users.filter(person => getIds(person).includes(String(profileUser.id)));
+  const profileFollowing = users.filter(person => getIds(profileUser).includes(String(person.id)) && String(person.id) !== String(profileUser.id));
+  const profilePosts = posts.filter(post =>
+    post.authorId
+      ? String(post.authorId) === String(profileUser.id)
+      : post.author === profileUser.name
+  );
+  const isFollowing = myFollowingIds.includes(String(profileUser.id));
+
+  const postActionText = {
+    en: { like: "Like", comment: "Comment", share: "Share", request: "Write a comment...", off: "Comments off", likes: "likes", copied: "Post link copied successfully!", shareError: "Unable to share this post. Please try again." },
+    hi: { like: "लाइक", comment: "कमेंट", share: "शेयर", request: "कमेंट लिखें...", off: "कमेंट बंद हैं", likes: "लाइक", copied: "पोस्ट का लिंक कॉपी हो गया!", shareError: "पोस्ट शेयर नहीं हो सकी। फिर कोशिश करें।" },
+    gu: { like: "લાઇક", comment: "કમેન્ટ", share: "શેર", request: "કમેન્ટ લખો...", off: "કમેન્ટ બંધ છે", likes: "લાઇક", copied: "પોસ્ટની લિંક કોપી થઈ ગઈ!", shareError: "પોસ્ટ શેર થઈ શકી નથી. ફરી પ્રયાસ કરો." }
+  };
+  const postText = postActionText[language] || postActionText.en;
+
+  const handleShareProfilePost = async (post) => {
+    const shareUrl = `${window.location.origin}${window.location.pathname}#post-${post.id}`;
+    const shareData = {
+      title: "ApanaSphere Community",
+      text: `${post.author} shared a post on ApanaSphere:\n\n${post.text || "Check out this post on ApanaSphere!"}`,
+      url: shareUrl
+    };
+    try {
+      if (navigator.share) {
+        await navigator.share(shareData);
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(`${shareData.text}\n\n${shareUrl}`);
+        alert(postText.copied);
+      } else {
+        window.prompt("Copy this post link:", shareUrl);
+      }
+    } catch (error) {
+      if (error.name !== "AbortError") alert(postText.shareError);
+    }
+  };
+
+  if (showSavedPosts) {
+    return <SavedPosts currentUserId={currentUserId} onBack={() => setShowSavedPosts(false)} />;
+  }
+
+  const Avatar = ({ person, large = false }) => (
+    <div className={`avatar ${large ? "avatar-profile" : "profile-person-avatar"}`}>
+      {person?.photo ? <img src={person.photo} alt={person.name || "Profile"} /> : initials(person?.name || person?.email || "Member")}
+    </div>
+  );
+
+  const peoplePanel = () => {
+    const list = (activeTab === "followers" ? (ownProfile ? followers : profileFollowers) : (ownProfile ? following : profileFollowing))
+      .filter(person => `${person.name || ""} ${person.email || ""} ${person.city || ""} ${person.role || ""}`.toLowerCase().includes(peopleSearch.toLowerCase()));
+    return (
+      <section className="profile-follow-panel">
+        <label className="profile-follow-search">
+          <Search size={17} />
+          <input value={peopleSearch} onChange={event => setPeopleSearch(event.target.value)} placeholder={`${searchLabel} ${activeTab === "followers" ? followersLabel : followingLabel}...`} />
+        </label>
+        {list.length ? list.map(person => {
+          const follows = myFollowingIds.includes(String(person.id));
+          const followsMe = getIds(person).includes(myId);
+          return (
+            <div className="profile-follow-person" key={person.id}>
+              <button type="button" className="profile-follow-person-main" onClick={() => { setSelectedProfileId(person.id); setActiveTab("posts"); setPeopleSearch(""); }}>
+                <Avatar person={person} />
+                <span><strong>{person.username || person.name || person.email}</strong><small>{person.name} · {roleLabel(person.role)}</small></span>
+              </button>
+              <button type="button" className={`profile-follow-action ${follows ? "is-following" : ""}`} onClick={() => onToggleFollow(person.id)}>
+                {follows ? followingButtonLabel : followsMe ? followBackLabel : followLabel}
+              </button>
+            </div>
+          );
+        }) : <p className="profile-follow-empty">{noPeopleLabel}</p>}
+      </section>
+    );
+  };
+
+  return (
+    <div className="profile-page profile-social-page">
+      {selectedProfile && <button type="button" className="profile-back-button" onClick={() => { setSelectedProfileId(null); onBackToOwnProfile(); setActiveTab("posts"); }}><ArrowRight size={16} className="profile-back-arrow" />{backLabel}</button>}
+      <section className="profile-cover" />
+      <div className="profile-details">
+        <Avatar person={profileUser} large />
+        <div className="profile-main-identity">
+          <h2>{profileUser.name}</h2>
+          <p>{roleLabel(profileUser.role)} · {profileUser.city || "Not added"}</p>
+          <span>{ownProfile ? profileUser.email : (profileUser.bio || profileUser.about || "")}</span>
+        </div>
+        {ownProfile ? (
+          <button type="button" className="profile-settings-trigger" onClick={() => setShowProfileSettings(true)}><Settings size={17}/>{settings}</button>
+        ) : (
+          <button type="button" className={`profile-follow-action profile-public-follow ${isFollowing ? "is-following" : ""}`} onClick={() => onToggleFollow(profileUser.id)}>{isFollowing ? followingButtonLabel : followLabel}</button>
+        )}
+      </div>
+
+      <div className="profile-stat-row profile-social-stat-row">
+        <button type="button" onClick={() => setActiveTab("posts")}><strong>{profilePosts.length}</strong><span>{postLabel}</span></button>
+        {ownProfile && <div><strong>{bookings.length}</strong><span>{bookingLabel}</span></div>}
+        <div><strong>{profileUser.role === "admin" ? adminLabel : profileUser.role === "services" ? workLabel : userLabel}</strong><span>{moduleLabel}</span></div>
+        <button type="button" onClick={() => { setActiveTab("followers"); setPeopleSearch(""); }}><strong>{profileFollowers.length}</strong><span>{followersLabel}</span></button>
+        <button type="button" onClick={() => { setActiveTab("following"); setPeopleSearch(""); }}><strong>{profileFollowing.length}</strong><span>{followingLabel}</span></button>
+      </div>
+
+      <div className="profile-social-tabs">
+        <button type="button" className={activeTab === "posts" ? "active" : ""} onClick={() => setActiveTab("posts")}>{postLabel}</button>
+        <button type="button" className={activeTab === "followers" ? "active" : ""} onClick={() => { setActiveTab("followers"); setPeopleSearch(""); }}>{followersLabel}</button>
+        <button type="button" className={activeTab === "following" ? "active" : ""} onClick={() => { setActiveTab("following"); setPeopleSearch(""); }}>{followingLabel}</button>
+      </div>
+
+      {selectedPostId ? (() => {
+        const post = profilePosts.find(item => String(item.id) === String(selectedPostId));
+        if (!post) return null;
+        return (
+          <section className="profile-post-detail-page">
+            <button type="button" className="profile-back-button" onClick={() => setSelectedPostId(null)}>
+              <ArrowRight size={16} className="profile-back-arrow" />
+              {language === "hi" ? "पोस्ट्स पर वापस" : language === "gu" ? "પોસ્ટ્સ પર પાછા" : "Back to posts"}
+            </button>
+            <article className="profile-post-detail-card">
+              <div className="profile-post-author-row">
+                <Avatar person={profileUser} />
+                <div><strong>{post.author || profileUser.name}</strong><small>{post.city || profileUser.city || ""}</small></div>
+              </div>
+              {post.image && <img className="profile-post-media" src={post.image} alt={post.text || "Community post"} />}
+              {post.text && <p className="profile-social-post-text">{post.text}</p>}
+              <div className="profile-post-meta">
+                <span>{post.hideLikes ? "Likes hidden" : `${post.likes || 0} ${postText.likes}`}</span>
+                <span>{(post.comments || []).length} {language === "hi" ? "कमेंट" : language === "gu" ? "કમેન્ટ" : "comments"}</span>
+              </div>
+              <div className="post-actions profile-post-actions">
+                <button type="button" onClick={() => onLike(post.id)} className={post.liked ? "liked" : ""}>
+                  <Heart size={18} fill={post.liked ? "currentColor" : "none"} />{postText.like}
+                </button>
+                <button type="button" disabled={post.commentsDisabled} onClick={() => setOpenComments(prev => ({ ...prev, [post.id]: !prev[post.id] }))}>
+                  <MessageCircle size={18}/>{post.commentsDisabled ? postText.off : postText.comment}
+                </button>
+                <button type="button" onClick={() => handleShareProfilePost(post)}><Send size={17}/>{postText.share}</button>
+                <BookmarkButton post={{ id: post.id, author: post.author || profileUser.name, description: post.text || "", image: post.image || "", date: post.createdAt || Date.now(), likes: post.likes || 0, comments: (post.comments || []).length }} currentUserId={currentUserId} />
+              </div>
+              {!post.commentsDisabled ? (
+                <div className="comments-panel profile-comments-panel">
+                  {(post.comments || []).map(comment => (
+                    <div className="comment-item" key={comment.id}>
+                      <strong>{comment.author}</strong><span>{comment.text}</span>
+                    </div>
+                  ))}
+                  <form className="comment-form" onSubmit={event => onComment(post.id, event)}>
+                    <input value={commentDrafts[post.id] || ""} onChange={event => setCommentDrafts(prev => ({ ...prev, [post.id]: event.target.value }))} placeholder={postText.request} />
+                    <button type="submit" aria-label="Send comment"><Send size={17}/></button>
+                  </form>
+                </div>
+              ) : <p className="profile-comments-disabled">{postText.off}</p>}
+            </article>
+          </section>
+        );
+      })() : activeTab === "posts" ? (
+        <div className="profile-social-posts">
+          {profilePosts.filter(post => !post.archived).map(post => (
+            <button type="button" className="profile-grid-tile" id={`profile-post-${post.id}`} key={post.id}
+              onClick={() => setSelectedPostId(post.id)} aria-label="Open post">
+              {post.image ? <img src={post.image} alt={post.text || "Community post"} /> : <span className="profile-grid-text">{post.text || "ApanaSphere post"}</span>}
+              <span className="profile-grid-overlay"><Heart size={15} fill="currentColor" /> {post.hideLikes ? "—" : (post.likes || 0)} <MessageCircle size={15} /> {(post.comments || []).length}</span>
+              {post.images?.length > 1 && <span className="profile-grid-multiple"><Layers size={17}/></span>}
+            </button>
+          ))}
+          {!profilePosts.some(post => !post.archived) && <p className="profile-follow-empty">{noPostsLabel}</p>}
+        </div>
+      ) : peoplePanel()}
+
+      {showProfileSettings && ownProfile && (
+        <ProfileSettings user={user} currentUserId={currentUserId} onProfileUpdate={onProfileUpdate}
+          onClose={() => setShowProfileSettings(false)} archivedPosts={archivedPosts} onRestorePost={onRestorePost}
+          onOpenSavedPosts={() => { setShowProfileSettings(false); setShowSavedPosts(true); }} />
+      )}
+    </div>
+  );
+}
 
 function UserManagement({ users, onRole }) {
   const { language } = useLanguage();
