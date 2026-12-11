@@ -29,12 +29,75 @@ const starterPosts = [
   { id: "p2", author: "Rahul Patel", role: "Worker", city: "Gandhinagar", text: "Available for website development and responsive UI projects. Happy to connect with local businesses.", image: "https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=1200&auto=format&fit=crop&q=85", likes: 12, liked: false, createdAt: Date.now() - 7200000 },
   { id: "p3", author: "Neha Verma", role: "User", city: "Surat", text: "A good community grows when people share opportunities, support local work and help each other.", image: "", likes: 9, liked: false, createdAt: Date.now() - 86400000 }
 ];
-const starterServices = [
-  { id: "s1", title: "Electrical repair", category: "Home services", provider: "Amit Patel", city: "Ahmedabad", price: 500, unit: "visit", rating: 4.9, description: "Home electrical inspection, repairs and installation.", image: "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=900&auto=format&fit=crop&q=85", status: "active" },
-  { id: "s2", title: "Home cleaning", category: "Home services", provider: "Karan Shah", city: "Gandhinagar", price: 700, unit: "session", rating: 4.8, description: "Reliable home and apartment cleaning service.", image: "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=900&auto=format&fit=crop&q=85", status: "active" },
-  { id: "s3", title: "Website development", category: "Digital services", provider: "Rahul Patel", city: "Surat", price: 1500, unit: "project", rating: 4.9, description: "Responsive business websites and landing pages.", image: "https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=900&auto=format&fit=crop&q=85", status: "active" },
-  { id: "s4", title: "Interior design consultation", category: "Creative services", provider: "Priya Sharma", city: "Ahmedabad", price: 1200, unit: "hour", rating: 4.9, description: "Practical interior planning for homes and small offices.", image: "https://images.unsplash.com/photo-1616486338812-3dadae4b4ace?w=900&auto=format&fit=crop&q=85", status: "active" }
+
+const workCatalog = [
+  {
+    category: "House Cleaning",
+    works: ["Home Deep Cleaning", "Bathroom Cleaning", "Kitchen Cleaning", "Sofa Cleaning", "Carpet Cleaning", "Window Cleaning", "Office Cleaning", "Floor Cleaning", "Move-in Cleaning", "Regular Housekeeping"],
+    image: "https://images.unsplash.com/photo-1581578731548-c64695cc6952?w=900"
+  },
+  {
+    category: "Carpentry",
+    works: ["Door Repair", "Furniture Repair", "Wooden Bed Making", "Cupboard Repair", "Table Making", "Chair Repair", "Door Installation", "Wood Polishing", "Cabinet Making", "Wooden Shelf Installation"],
+    image: "https://images.unsplash.com/photo-1620626011761-996317b8d101?w=900"
+  },
+  {
+    category: "Electrical Works",
+    works: ["Fan Installation", "Light Installation", "Switch Repair", "Wiring Work", "Electrical Inspection", "Inverter Installation", "LED Installation", "MCB Repair", "Socket Installation", "Electrical Maintenance"],
+    image: "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=900"
+  },
+  {
+    category: "Plumbing",
+    works: ["Tap Repair", "Pipe Leakage Repair", "Bathroom Plumbing", "Washbasin Installation", "Water Tank Cleaning", "Drain Cleaning", "Shower Installation", "Toilet Repair", "Water Motor Repair", "Kitchen Plumbing"],
+    image: "https://images.unsplash.com/photo-1607472586893-edb57bdc0e39?w=900"
+  },
+  {
+    category: "Furniture Works",
+    works: ["Sofa Repair", "Furniture Polishing", "Bed Assembly", "Dining Table Repair", "Wardrobe Repair", "Furniture Painting", "Office Furniture Repair", "Furniture Installation", "Wooden Furniture Making", "Furniture Restoration"],
+   image: "https://images.unsplash.com/photo-1555041469-a586c61ea9bc?w=900"
+  },
+  {
+    category: "Painting",
+    works: ["Home Painting", "Wall Painting", "Room Painting", "Exterior Painting", "Texture Painting", "Door Painting", "Waterproof Painting", "Office Painting", "Wall Putty Work", "Ceiling Painting"],
+    image: "https://images.unsplash.com/photo-1562259949-e8e7689d7828?w=900"
+  },
+  {
+    category: "Assembly",
+    works: ["Bed Assembly", "Table Assembly", "Chair Assembly", "Wardrobe Assembly", "Office Desk Assembly", "Kitchen Cabinet Assembly", "TV Unit Assembly", "Bookshelf Assembly", "Sofa Assembly", "Furniture Disassembly"],
+    image: "https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?w=900"
+  },
+  {
+    category: "Landscaping",
+    works: ["Garden Maintenance", "Lawn Mowing", "Plant Installation", "Garden Cleaning", "Tree Trimming", "Garden Design", "Hedge Trimming", "Terrace Gardening", "Plant Care", "Outdoor Landscaping"],
+    image: "https://images.unsplash.com/photo-1416879595882-3373a0480b5b?w=900"
+  },
+  {
+    category: "General Maintenance",
+    works: ["AC Maintenance", "Appliance Repair", "Door Lock Repair", "Wall Repair", "Roof Repair", "Waterproofing", "Pest Control", "Window Repair", "Home Inspection", "General Handyman Service"],
+    image: "https://images.unsplash.com/photo-1621905252507-b35492cc74b4?w=900"
+  },
+  {
+    category: "Digital Services",
+    works: ["Website Development", "Logo Design", "Graphic Design", "Social Media Management", "Video Editing", "Data Entry", "SEO Services", "App Development", "Content Writing", "Digital Marketing"],
+    image: "https://images.unsplash.com/photo-1498050108023-c5249f4df085?w=900"
+  }
 ];
+
+const starterServices = workCatalog.flatMap((group, categoryIndex) =>
+  group.works.map((title, workIndex) => ({
+    id: `demo-${categoryIndex + 1}-${workIndex + 1}`,
+    title,
+    category: group.category,
+    provider: `Local Service Partner ${String(workIndex + 1).padStart(2, "0")}`,
+    city: "Ahmedabad",
+    price: 300 + (workIndex * 100),
+    unit: "visit",
+    rating: 4.5,
+    description: `${title} provided by a local service partner. Contact the provider through a booking request.`,
+    image: group.image,
+    status: "active"
+  }))
+);
 
 function readStore(key, fallback) {
   try {
@@ -127,6 +190,19 @@ const [openPostMenu, setOpenPostMenu] = useState(null);
   useEffect(() => writeStore(STORAGE.session, session), [session]);
   useEffect(() => writeStore(STORAGE.posts, posts), [posts]);
   useEffect(() => writeStore(STORAGE.services, services), [services]);
+  useEffect(() => {
+  setServices(previous => {
+    const existingIds = new Set(previous.map(item => item.id));
+
+    const missingServices = starterServices.filter(
+      item => !existingIds.has(item.id)
+    );
+
+    return missingServices.length
+      ? [...previous, ...missingServices]
+      : previous;
+  });
+}, []);
   useEffect(() => writeStore(STORAGE.bookings, bookings), [bookings]);
   useEffect(() => {
   writeStore("apanasphere_notifications_v1", notifications);
@@ -315,6 +391,16 @@ function clearAllNotifications() {
   );
 }
   function navigate(next) { setPage(next); setMobileNav(false); setSearch(""); }
+
+  // Open the selected member's public profile. Selecting the signed-in
+  // member opens the normal self profile instead of the public follow view.
+  function openMemberProfile(memberId) {
+    const isOwnProfile = String(memberId) === String(currentUser?.id);
+    setViewedProfileId(isOwnProfile ? null : memberId);
+    setPage("Profile");
+    setMobileNav(false);
+    setSearch("");
+  }
 
   function submitAuth(event) {
     event.preventDefault();
@@ -569,8 +655,11 @@ function confirmBooking(event) {
     serviceId: bookingService.id,
     title: bookingService.title,
     provider: bookingService.provider,
+    providerEmail: providerUser?.email || "",
     customer: currentUser.name,
     customerEmail: currentUser.email,
+    city: bookingService.city || "",
+    price: bookingService.price ?? "",
     status: "Requested",
     createdAt: new Date().toISOString()
   }, ...prev]);
@@ -1005,7 +1094,7 @@ if (item.type === "follow" && item.actorId) {
   {page === "Community" && (
     <Community
       users={users}
-      onOpenProfile={(memberId) => { setViewedProfileId(memberId); navigate("Profile"); }}
+      onOpenProfile={openMemberProfile}
       posts={posts}
       onLike={toggleLike}
       onPost={() => setShowPost(true)}
@@ -1034,6 +1123,8 @@ if (item.type === "follow" && item.actorId) {
       onBook={requestBooking}
       provider={isProvider}
       onList={() => setShowService(true)}
+      users={users}
+      onOpenProfile={openMemberProfile}
     />
   )}
 
@@ -2172,7 +2263,7 @@ function Community({
                 className="community-author-profile-link"
                 onClick={() => {
                   const member = findPostAuthor(post);
-                  if (member?.id && String(member.id) !== String(currentUserId)) onOpenProfile(member.id);
+                  if (member?.id) onOpenProfile(member.id);
                 }}
                 aria-label={`Open ${post.author}'s profile`}
               >
@@ -2374,7 +2465,9 @@ function ServicesPage({
   setSearch,
   onBook,
   provider,
-  onList
+  onList,
+  users = [],
+  onOpenProfile = () => {}
 }) {
   const { language } = useLanguage();
 
@@ -2456,13 +2549,11 @@ function ServicesPage({
   const tx = translations[language] || translations.en;
 
   const categoryLabels = {
-    "All categories": tx.all,
-    "Home services": tx.home,
-    "Digital services": tx.digital,
-    "Creative services": tx.creative,
-    "Professional services": tx.professional
-  };
-
+  "All categories": tx.all,
+  ...Object.fromEntries(
+    workCatalog.map(item => [item.category, item.category])
+  )
+};
   return (
     <div className="page-stack">
       <section className="service-banner">
@@ -2511,29 +2602,58 @@ function ServicesPage({
         </span>
       </div>
 
-      {services.length ? (
-        <div className="service-grid">
-          {services.map(item => (
-            <ServiceCard
-              key={item.id}
-              item={item}
-              onBook={onBook}
-            />
-          ))}
-        </div>
-      ) : (
-        <EmptyState
-          icon={Search}
-          title={tx.noResults}
-          text={tx.tryAgain}
+      
+{services.length ? (
+  <div className="work-layout">
+
+    <aside className="work-category-sidebar">
+      <h3>Categories</h3>
+
+      <button
+        className={category === "All categories" ? "active" : ""}
+        onClick={() => setCategory("All categories")}
+      >
+        All Categories
+      </button>
+
+      {workCatalog.map(item => (
+        <button
+          key={item.category}
+          className={category === item.category ? "active" : ""}
+          onClick={() => setCategory(item.category)}
+        >
+          {item.category}
+        </button>
+      ))}
+    </aside>
+
+    <div className="service-grid">
+      {services.map(item => (
+        <ServiceCard
+          key={item.id}
+          item={item}
+          onBook={onBook}
+          users={users}
+          onOpenProfile={onOpenProfile}
         />
-      )}
+      ))}
+    </div>
+
+  </div>
+) : (
+  <EmptyState
+    icon={Search}
+    title={tx.noResults}
+    text={tx.tryAgain}
+  />
+)}
+
     </div>
   );
 }
 
 
-function ServiceCard({ item, onBook }) {
+function ServiceCard({ item, onBook, users = [], onOpenProfile = () => {} }) {
   const { language } = useLanguage();
 
   const translations = {
@@ -2564,6 +2684,10 @@ function ServiceCard({ item, onBook }) {
   };
 
   const tx = translations[language] || translations.en;
+  const providerUser = users.find(person =>
+    (item.providerId && String(person.id) === String(item.providerId)) ||
+    String(person.name || "").trim().toLowerCase() === String(item.provider || "").trim().toLowerCase()
+  );
 
   return (
     <article className="service-card">
@@ -2591,17 +2715,25 @@ function ServiceCard({ item, onBook }) {
         </p>
 
         <div className="service-provider">
-          <div className="avatar avatar-tiny">
-            {initials(item.provider)}
-          </div>
-
-          <span>
-            {item.provider}
-            <small>
-              <MapPin size={12}/>
-              {item.city}
-            </small>
-          </span>
+          <button
+            type="button"
+            className="service-provider-profile-link"
+            disabled={!providerUser}
+            onClick={() => providerUser && onOpenProfile(providerUser.id)}
+            aria-label={`Open ${item.provider} profile`}
+            style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0, padding: 0, border: 0, background: "transparent", color: "inherit", textAlign: "left", cursor: providerUser ? "pointer" : "default" }}
+          >
+            <span className="avatar avatar-tiny">
+              {providerUser?.photo ? <img src={providerUser.photo} alt={`${item.provider} profile`} /> : initials(item.provider)}
+            </span>
+            <span>
+              {item.provider}
+              <small>
+                <MapPin size={12}/>
+                {item.city}
+              </small>
+            </span>
+          </button>
 
           <span className="rating">
             <Star size={13} fill="currentColor"/>
@@ -2745,6 +2877,13 @@ function Bookings({ bookings, admin, provider, onUpdate }) {
       userText: "Track the status of your service requests.",
       customerLabel: "Customer:",
       providerLabel: "Provider:",
+      bookingId: "Booking ID:",
+      bookingDate: "Booking date:",
+      location: "Location:",
+      total: "Total bookings",
+      requestedCount: "Requested",
+      acceptedCount: "Accepted",
+      declinedCount: "Declined",
       requested: "Requested",
       accepted: "Accepted",
       declined: "Declined",
@@ -2763,6 +2902,13 @@ function Bookings({ bookings, admin, provider, onUpdate }) {
       userText: "अपने सेवा अनुरोधों का स्टेटस देखें।",
       customerLabel: "ग्राहक:",
       providerLabel: "प्रदाता:",
+      bookingId: "बुकिंग ID:",
+      bookingDate: "बुकिंग की तारीख:",
+      location: "स्थान:",
+      total: "कुल बुकिंग",
+      requestedCount: "अनुरोधित",
+      acceptedCount: "स्वीकृत",
+      declinedCount: "अस्वीकृत",
       requested: "अनुरोधित",
       accepted: "स्वीकार किया गया",
       declined: "अस्वीकार किया गया",
@@ -2781,6 +2927,13 @@ function Bookings({ bookings, admin, provider, onUpdate }) {
       userText: "તમારી સેવા વિનંતીઓની સ્થિતિ તપાસો.",
       customerLabel: "ગ્રાહક:",
       providerLabel: "પ્રોવાઇડર:",
+      bookingId: "બુકિંગ ID:",
+      bookingDate: "બુકિંગ તારીખ:",
+      location: "સ્થળ:",
+      total: "કુલ બુકિંગ",
+      requestedCount: "વિનંતી કરેલ",
+      acceptedCount: "સ્વીકારેલ",
+      declinedCount: "નકારેલ",
       requested: "વિનંતી કરેલ",
       accepted: "સ્વીકારેલ",
       declined: "નકારેલ",
@@ -2820,8 +2973,17 @@ function Bookings({ bookings, admin, provider, onUpdate }) {
         </div>
       </div>
 
+      {admin && (
+        <div className="admin-booking-summary">
+          <div><span>{tx.total}</span><strong>{bookings.length}</strong></div>
+          <div><span>{tx.requestedCount}</span><strong>{bookings.filter(item => item.status === "Requested").length}</strong></div>
+          <div><span>{tx.acceptedCount}</span><strong>{bookings.filter(item => item.status === "Accepted").length}</strong></div>
+          <div><span>{tx.declinedCount}</span><strong>{bookings.filter(item => item.status === "Declined").length}</strong></div>
+        </div>
+      )}
+
       {bookings.length ? (
-        <div className="booking-list">
+        <div className={`booking-list ${admin ? "admin-booking-list" : ""}`}>
           {bookings.map(item => (
             <article className="booking-row" key={item.id}>
 
@@ -2832,20 +2994,32 @@ function Bookings({ bookings, admin, provider, onUpdate }) {
               <div className="booking-info">
                 <strong>{item.title}</strong>
 
-                <span>
-                  {provider
-                    ? `${tx.customerLabel} ${item.customer}`
-                    : `${tx.providerLabel} ${item.provider}`
-                  }
-                  {" · "}
-                  {new Date(item.createdAt).toLocaleDateString(
-                    language === "hi"
-                      ? "hi-IN"
-                      : language === "gu"
-                        ? "gu-IN"
-                        : "en-IN"
-                  )}
-                </span>
+                {admin ? (
+                  <div className="admin-booking-details">
+                    <span><b>{tx.customerLabel}</b> {item.customer || "—"}{item.customerEmail ? ` · ${item.customerEmail}` : ""}</span>
+                    <span><b>{tx.providerLabel}</b> {item.provider || "—"}{item.providerEmail ? ` · ${item.providerEmail}` : ""}</span>
+                    {item.city && <span><b>{tx.location}</b> {item.city}</span>}
+                    <span><b>{tx.bookingId}</b> {String(item.id).slice(0, 8)}</span>
+                    <span><b>{tx.bookingDate}</b> {new Date(item.createdAt).toLocaleDateString(
+                      language === "hi" ? "hi-IN" : language === "gu" ? "gu-IN" : "en-IN"
+                    )}</span>
+                  </div>
+                ) : (
+                  <span>
+                    {provider
+                      ? `${tx.customerLabel} ${item.customer}`
+                      : `${tx.providerLabel} ${item.provider}`
+                    }
+                    {" · "}
+                    {new Date(item.createdAt).toLocaleDateString(
+                      language === "hi"
+                        ? "hi-IN"
+                        : language === "gu"
+                          ? "gu-IN"
+                          : "en-IN"
+                    )}
+                  </span>
+                )}
               </div>
 
               <span className={`booking-status ${item.status.toLowerCase()}`}>
@@ -3040,9 +3214,8 @@ function ProfilePage({
   const profileFollowers = users.filter(person => getIds(person).includes(String(profileUser.id)));
   const profileFollowing = users.filter(person => getIds(profileUser).includes(String(person.id)) && String(person.id) !== String(profileUser.id));
   const profilePosts = posts.filter(post =>
-    post.authorId
-      ? String(post.authorId) === String(profileUser.id)
-      : post.author === profileUser.name
+    (post.authorId && String(post.authorId) === String(profileUser.id)) ||
+    String(post.author || "").trim().toLowerCase() === String(profileUser.name || "").trim().toLowerCase()
   );
   const isFollowing = myFollowingIds.includes(String(profileUser.id));
 
@@ -3469,3 +3642,4 @@ function Modal({ title, onClose, children }) {
     </div>
   );
 }
+
