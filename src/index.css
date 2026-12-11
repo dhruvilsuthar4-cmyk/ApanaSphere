@@ -1612,7 +1612,7 @@ body,
     max-height: 55vh !important;
   }
 }
-<<<<<<< HEAD
+
 /* Community post header */
 .post-card .post-author {
   position: relative;
@@ -1870,7 +1870,7 @@ body,
   .work-category-sidebar {
     position: static;
   }
-=======
+}
 
 /* =========================================
    APANASPHERE - COMPLETE BLACK MODE FIX
@@ -2099,10 +2099,7 @@ body,
               border-color .25s ease;
 }
 
-/* =========================================
-   APANASPHERE - COMPLETE DARK MODE OVERRIDES
-   Append at the END of index.css
-========================================= */
+
 
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -2860,5 +2857,4 @@ body,
 :root[data-theme="dark"] textarea,
 :root[data-theme="dark"] select {
   transition: background-color .2s ease, color .2s ease, border-color .2s ease;
->>>>>>> 3c575d8 (Update ApanaSphere changes)
 }
