@@ -170,6 +170,9 @@ const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [toast, setToast] = useState("");
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All categories");
+  const [locationFilter, setLocationFilter] = useState("");
+const [maxPrice, setMaxPrice] = useState("999999");
+const [sortBy, setSortBy] = useState("recommended");
   const [showPost, setShowPost] = useState(false);
   const [showService, setShowService] = useState(false);
   const [postText, setPostText] = useState("");
@@ -307,11 +310,45 @@ function toggleFollow(targetId) {
 }, [currentUser?.role, page, sharedPostId]);
   const isAdmin = currentUser?.role === "admin";
   const isProvider = currentUser?.role === "services";
-  const visibleServices = useMemo(() => services.filter(item =>
+ const visibleServices = useMemo(() => {
+  let result = services.filter(item =>
     item.status === "active" &&
-    `${item.title} ${item.category} ${item.provider} ${item.city}`.toLowerCase().includes(search.toLowerCase()) &&
-    (category === "All categories" || item.category === category)
-  ), [services, search, category]);
+    `${item.title} ${item.category} ${item.provider} ${item.city}`
+      .toLowerCase()
+      .includes(search.toLowerCase()) &&
+    (category === "All categories" || item.category === category) &&
+    (
+      !locationFilter ||
+      String(item.city || "")
+        .toLowerCase()
+        .includes(locationFilter.toLowerCase())
+    ) &&
+    Number(item.price || 0) <= Number(maxPrice)
+  );
+
+  if (sortBy === "low") {
+    result.sort((a, b) => Number(a.price || 0) - Number(b.price || 0));
+  }
+
+  if (sortBy === "high") {
+    result.sort((a, b) => Number(b.price || 0) - Number(a.price || 0));
+  }
+
+  if (sortBy === "newest") {
+    result.sort((a, b) =>
+      new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+    );
+  }
+
+  return result;
+}, [
+  services,
+  search,
+  category,
+  locationFilter,
+  maxPrice,
+  sortBy
+]);
 
   
 function notify(message) {
@@ -1114,18 +1151,24 @@ if (item.type === "follow" && item.actorId) {
   )}
 
   {page === "Discover work & services" && (
-    <ServicesPage
-      services={visibleServices}
-      category={category}
-      setCategory={setCategory}
-      search={search}
-      setSearch={setSearch}
-      onBook={requestBooking}
-      provider={isProvider}
-      onList={() => setShowService(true)}
-      users={users}
-      onOpenProfile={openMemberProfile}
-    />
+   <ServicesPage
+  services={visibleServices}
+  category={category}
+  setCategory={setCategory}
+  search={search}
+  setSearch={setSearch}
+  locationFilter={locationFilter}
+  setLocationFilter={setLocationFilter}
+  maxPrice={maxPrice}
+  setMaxPrice={setMaxPrice}
+  sortBy={sortBy}
+  setSortBy={setSortBy}
+  onBook={requestBooking}
+  provider={isProvider}
+  onList={() => setShowService(true)}
+  users={users}
+  onOpenProfile={openMemberProfile}
+/>
   )}
 
   {page === "My work listings" && (
@@ -2463,6 +2506,12 @@ function ServicesPage({
   setCategory,
   search,
   setSearch,
+  locationFilter,
+  setLocationFilter,
+  maxPrice,
+  setMaxPrice,
+  sortBy,
+  setSortBy,
   onBook,
   provider,
   onList,
@@ -2572,36 +2621,59 @@ function ServicesPage({
         )}
       </section>
 
-      <div className="filter-bar">
-        <label className="filter-search">
-          <Search size={17}/>
-          <input
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            placeholder={tx.search}
-          />
-        </label>
+     <div className="filter-bar work-filter-bar">
 
-        <label className="filter-select">
-          <Filter size={16}/>
-          <select
-            value={category}
-            onChange={e => setCategory(e.target.value)}
-          >
-            {Object.keys(categoryLabels).map(value => (
-              <option key={value} value={value}>
-                {categoryLabels[value]}
-              </option>
-            ))}
-          </select>
-          <ChevronDown size={15}/>
-        </label>
+  <label className="filter-search">
+    <Search size={17}/>
+    <input
+      value={search}
+      onChange={e => setSearch(e.target.value)}
+      placeholder={tx.search}
+    />
+  </label>
 
-        <span className="result-count">
-          {services.length} {tx.found}
-        </span>
-      </div>
+  <label className="filter-select">
+    <MapPin size={16}/>
+    <input
+      type="text"
+      placeholder="Search city"
+      value={locationFilter}
+      onChange={e => setLocationFilter(e.target.value)}
+    />
+  </label>
 
+  <label className="filter-select">
+    <span>₹</span>
+    <select
+      value={maxPrice}
+      onChange={e => setMaxPrice(e.target.value)}
+    >
+      <option value="500">Up to ₹500</option>
+      <option value="1000">Up to ₹1,000</option>
+      <option value="2000">Up to ₹2,000</option>
+      <option value="5000">Up to ₹5,000</option>
+      <option value="10000">Up to ₹10,000</option>
+      <option value="999999">Any Price</option>
+    </select>
+  </label>
+
+  <label className="filter-select">
+    <select
+      value={sortBy}
+      onChange={e => setSortBy(e.target.value)}
+    >
+      <option value="recommended">Recommended</option>
+      <option value="low">Price: Low to High</option>
+      <option value="high">Price: High to Low</option>
+      <option value="newest">Newest First</option>
+    </select>
+  </label>
+
+  <span className="result-count">
+    {services.length} {tx.found}
+  </span>
+
+</div>
       
 {services.length ? (
   <div className="work-layout">
