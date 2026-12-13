@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 
 import {
   Activity, ArrowRight, Archive, ArchiveRestore, Bell, Bookmark,
@@ -154,7 +155,17 @@ function toggleTheme() {
   const [notifications, setNotifications] = useState(
   () => readStore("apanasphere_notifications_v1", [])
 );
+const [notificationSettings, setNotificationSettings] = useState(() =>
+  readStore("apanasphere_notification_settings_v1", {})
+);
 
+const [showNotificationSettings, setShowNotificationSettings] = useState(false);
+useEffect(() => {
+  writeStore(
+    "apanasphere_notification_settings_v1",
+    notificationSettings
+  );
+}, [notificationSettings]);
 const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [authMode, setAuthMode] = useState("login");
   const [authError, setAuthError] = useState("");
@@ -209,7 +220,25 @@ const [openPostMenu, setOpenPostMenu] = useState(null);
   useEffect(() => writeStore(STORAGE.bookings, bookings), [bookings]);
   useEffect(() => {
   writeStore("apanasphere_notifications_v1", notifications);
-}, [notifications]);
+}, [notifications]);useEffect(() => {
+  function syncNotifications(event) {
+    if (event.key !== "apanasphere_notifications_v1") return;
+
+    try {
+      setNotifications(
+        event.newValue ? JSON.parse(event.newValue) : []
+      );
+    } catch {
+      // Ignore invalid notification data
+    }
+  }
+
+  window.addEventListener("storage", syncNotifications);
+
+  return () => {
+    window.removeEventListener("storage", syncNotifications);
+  };
+}, []);
 useEffect(() => {
   const handleSharedLink = () => {
     const hash = window.location.hash;
@@ -238,6 +267,16 @@ useEffect(() => {
   }, [toast]);
 
   const currentUser = session ? users.find(user => user.id === session.userId) : null;
+  useEffect(() => {
+  if (currentUser?.blocked) {
+    setSession(null);
+    setAuthError(
+      "Your account has been blocked. Please contact the administrator."
+    );
+    setAuthMode("login");
+    setPage("Overview");
+  }
+}, [currentUser?.blocked]);
   
 function toggleFollow(targetId) {
   if (!currentUser || !targetId || String(currentUser.id) === String(targetId)) return;
@@ -263,20 +302,31 @@ function toggleFollow(targetId) {
   if (!isFollowing) {
     const followedUser = users.find(item => String(item.id) === target);
 
-    if (followedUser) {
-      setNotifications(prev => [{
-        id: `follow-${currentUser.id}-${target}-${Date.now()}`,
-        recipientId: String(followedUser.id),
-        actorId: String(currentUser.id),
-        actorName: currentUser.name || currentUser.fullName || currentUser.email || "ApanaSphere Member",
-        actorPhoto: currentUser.photo || currentUser.profilePhoto || currentUser.avatar || "",
-        type: "follow",
-        title: "New Follower",
-        message: `${currentUser.name || currentUser.fullName || "Someone"} started following you.`,
-        page: "Profile",
-        read: false,
-        createdAt: new Date().toISOString()
-      }, ...prev]);
+    if (followedUser && isNotificationEnabled(followedUser.id, "follow")) {
+  setNotifications(prev => {
+  const alreadyAdded = prev.some(item =>
+    item.type === "follow" &&
+    String(item.recipientId) === String(followedUser.id) &&
+    String(item.actorId) === String(currentUser.id) &&
+    Date.now() - new Date(item.createdAt).getTime() < 5000
+  );
+
+  if (alreadyAdded) return prev;
+
+  return [{
+    id: `follow-${currentUser.id}-${target}-${Date.now()}`,
+    recipientId: String(followedUser.id),
+    actorId: String(currentUser.id),
+    actorName: currentUser.name || currentUser.fullName || currentUser.email || "ApanaSphere Member",
+    actorPhoto: currentUser.photo || currentUser.profilePhoto || currentUser.avatar || "",
+    type: "follow",
+    title: "New Follower",
+    message: `${currentUser.name || currentUser.fullName || "Someone"} started following you.`,
+    page: "Profile",
+    read: false,
+    createdAt: new Date().toISOString()
+  }, ...prev];
+});
     }
   }
 }
@@ -354,19 +404,52 @@ function toggleFollow(targetId) {
 function notify(message) {
   setToast(message);
 }
-function addNotification(recipientId, title, message, type, page, postId = null, extra = {}) {
-  setNotifications(prev => [{
-    id: crypto.randomUUID(),
-    recipientId: String(recipientId),
-    title,
-    message,
-    type,
-    page,
-    postId,
-    read: false,
-    createdAt: new Date().toISOString(),
-    ...extra
-  }, ...prev]);
+function isNotificationEnabled(userId, type) {
+  const settings =
+    notificationSettings[String(userId)] || {};
+
+  return settings[type] !== false;
+}
+function addNotification(
+  
+  recipientId,
+  title,
+  message,
+  type,
+  page,
+  postId = null,
+  extra = {}
+) {
+  const actorId = String(currentUser?.id || "");
+
+  setNotifications(prev => {
+    // Prevent identical Like or Comment notifications
+    const isDuplicate =
+      (type === "like" || type === "comment") &&
+      prev.some(item =>
+        item.type === type &&
+        String(item.recipientId) === String(recipientId) &&
+        String(item.actorId || "") === actorId &&
+        String(item.postId || "") === String(postId || "") &&
+        item.message === message
+      );
+
+    if (isDuplicate) return prev;
+
+    return [{
+      id: crypto.randomUUID(),
+      recipientId: String(recipientId),
+      actorId,
+      title,
+      message,
+      type,
+      page,
+      postId,
+      read: false,
+      createdAt: new Date().toISOString(),
+      ...extra
+    }, ...prev];
+  });
 }
 
 function publishPost(event) {
@@ -427,6 +510,16 @@ function clearAllNotifications() {
     )
   );
 }
+function deleteNotification(id) {
+  setNotifications(prev =>
+    prev.filter(item =>
+      !(
+        item.id === id &&
+        String(item.recipientId) === String(currentUser.id)
+      )
+    )
+  );
+}
   function navigate(next) { setPage(next); setMobileNav(false); setSearch(""); }
 
   // Open the selected member's public profile. Selecting the signed-in
@@ -439,31 +532,71 @@ function clearAllNotifications() {
     setSearch("");
   }
 
-  function submitAuth(event) {
-    event.preventDefault();
-    setAuthError("");
-    const email = authForm.email.trim().toLowerCase();
-    if (!email || !authForm.password) return setAuthError("Enter your email and password.");
-    if (authMode === "register") {
-      if (!authForm.name.trim()) return setAuthError("Please enter your name.");
-      if (users.some(user => user.email.toLowerCase() === email)) return setAuthError("An account with this email already exists.");
-      const user = { id: crypto.randomUUID(), name: authForm.name.trim(), email, password: authForm.password, role: authForm.role, city: authForm.city.trim() || "Not added", followingIds: [], createdAt: new Date().toISOString() };
-      setUsers(prev => [...prev, user]);
-      setSession({ userId: user.id });
-      setPage("Community");
-    } else {
-      const user = users.find(item => item.email.toLowerCase() === email && item.password === authForm.password);
-      if (!user) return setAuthError("Email or password is incorrect.");
-      setSession({ userId: user.id });
-      setPage(
-  sharedPostId
-    ? "Community"
-    : user.role === "admin"
-    ? "Overview"
-    : "Community"
-);
-    }
+function submitAuth(event) {
+  event.preventDefault();
+  setAuthError("");
+
+  const email = authForm.email.trim().toLowerCase();
+
+  if (!email || !authForm.password) {
+    return setAuthError("Enter your email and password.");
   }
+
+  if (authMode === "register") {
+    if (!authForm.name.trim()) {
+      return setAuthError("Please enter your name.");
+    }
+
+    if (users.some(user => user.email.toLowerCase() === email)) {
+      return setAuthError("An account with this email already exists.");
+    }
+
+    const user = {
+      id: crypto.randomUUID(),
+      name: authForm.name.trim(),
+      email,
+      password: authForm.password,
+      role: authForm.role,
+      city: authForm.city.trim() || "Not added",
+      followingIds: [],
+      createdAt: new Date().toISOString()
+    };
+
+    setUsers(prev => [...prev, user]);
+    setSession({ userId: user.id });
+    setPage("Community");
+
+  } else {
+    const user = users.find(
+      item =>
+        item.email.toLowerCase() === email &&
+        item.password === authForm.password
+    );
+
+    if (!user) {
+      return setAuthError("Email or password is incorrect.");
+    }
+if (user.blocked) {
+  return setAuthError(
+    "Your account has been blocked. Please contact the administrator."
+  );
+}
+    // Reload shared community data before opening the account
+    setPosts(readStore(STORAGE.posts, starterPosts));
+    setServices(readStore(STORAGE.services, starterServices));
+
+    setSession({ userId: user.id });
+
+    setPage(
+      sharedPostId
+        ? "Community"
+        : user.role === "admin"
+        ? "Overview"
+        : "Community"
+    );
+  }
+}
+
 
   function logout() {
     setSession(null);
@@ -472,31 +605,43 @@ function clearAllNotifications() {
     setPage("Overview");
   }
 
-  function publishPost(event) {
-    event.preventDefault();
-    if (!postText.trim() && !postImage) return;
-    setPosts(prev => [{
-  id: crypto.randomUUID(),
-  authorId: currentUser.id,
-  author: currentUser.name,
-  role: isProvider ? "Worker" : "User",
-  city: currentUser.city,
-  text: postText.trim(),
-  image: postImage,
-  likes: 0,
-  liked: false,
-  comments: [],
-  hideLikes: false,
-  commentsDisabled: false,
-  archived: false,
-  createdAt: Date.now()
-}, ...prev]);
-    setPostText("");
-    setPostImage("");
-    setShowPost(false);
-    navigate("Community");
-    notify("Your post is now visible in the community.");
-  }
+
+function publishPost(event) {
+  event.preventDefault();
+
+  if (!postText.trim() && !postImage) return;
+
+  const newPost = {
+    id: crypto.randomUUID(),
+    authorId: currentUser.id,
+    authorEmail: currentUser.email,
+    author: currentUser.name,
+    role: isProvider ? "Worker" : "User",
+    city: currentUser.city,
+    text: postText.trim(),
+    image: postImage,
+    likes: 0,
+    liked: false,
+    comments: [],
+    hideLikes: false,
+    commentsDisabled: false,
+    archived: false,
+    createdAt: Date.now()
+  };
+
+  setPosts(prev => {
+    const updatedPosts = [newPost, ...prev];
+    writeStore(STORAGE.posts, updatedPosts);
+    return updatedPosts;
+  });
+
+  setPostText("");
+  setPostImage("");
+  setShowPost(false);
+
+  navigate("Community");
+  notify("Your post is now visible in the community.");
+}
 
   function toggleLike(id) {
   const post = posts.find(item => item.id === id);
@@ -516,12 +661,13 @@ function clearAllNotifications() {
     )
   );
 
+  
   const author = users.find(user =>
     String(user.id) === String(post.authorId) ||
     user.name === post.author
   );
 
-  if (isLiking && author && author.id !== currentUser.id) {
+  if (isLiking && author && String(author.id) !== String(currentUser.id)) {
     addNotification(
       author.id,
       "New Like",
@@ -532,6 +678,7 @@ function clearAllNotifications() {
     );
   }
 }
+
  function addComment(id, event) {
   event.preventDefault();
 
@@ -653,16 +800,50 @@ function handleEditPostImage(event) {
   reader.onload = () => setEditPostImage(String(reader.result));
   reader.readAsDataURL(file);
 }
-  function publishService(event) {
-    event.preventDefault();
-    if (!serviceForm.title.trim() || !serviceForm.price || !serviceForm.city.trim()) return;
-    const created = { id: crypto.randomUUID(), ...serviceForm, provider: currentUser.name, price: Number(serviceForm.price), rating: 0, image: "", status: "active" };
-    setServices(prev => [created, ...prev]);
-    setServiceForm({ title: "", category: "Home services", price: "", city: "", description: "" });
-    setShowService(false);
-    navigate("My work listings");
-    notify("Your service listing has been published.");
+
+function publishService(event) {
+  event.preventDefault();
+
+  if (
+    !serviceForm.title.trim() ||
+    !serviceForm.price ||
+    !serviceForm.city.trim()
+  ) {
+    return;
   }
+
+  const newService = {
+    id: crypto.randomUUID(),
+    ...serviceForm,
+    provider: currentUser.name,
+    providerId: currentUser.id,
+    providerEmail: currentUser.email,
+    price: Number(serviceForm.price),
+    rating: 0,
+    image: "",
+    status: "active",
+    createdAt: Date.now()
+  };
+
+  setServices(prev => {
+    const updatedServices = [newService, ...prev];
+    writeStore(STORAGE.services, updatedServices);
+    return updatedServices;
+  });
+
+  setServiceForm({
+    title: "",
+    category: "Home services",
+    price: "",
+    city: "",
+    description: ""
+  });
+
+  setShowService(false);
+  navigate("Discover work & services");
+
+  notify("Your service listing has been published.");
+}
 
   function requestBooking(service) {
     if (service.provider === currentUser.name) return notify("You cannot book your own listing.");
@@ -761,7 +942,9 @@ const navItems = isAdmin
   ? [
       { label: "Overview", title: t("overview"), icon: Home },
       { label: "User management", title: t("userManagement"), icon: Users },
+      { label: "Analytics", title: "Analytics", icon: Activity },
       { label: "Work moderation", title: t("workModeration"), icon: BriefcaseBusiness },
+      { label: "Post moderation", title: "Post moderation", icon: ShieldCheck },
       { label: "Bookings", title: t("bookings"), icon: FileText }
     ]
   : isProvider
@@ -770,20 +953,18 @@ const navItems = isAdmin
         { label: "Discover work & services", title: t("discoverWorkServices"), icon: Compass },
         { label: "My work listings", title: t("myWorkListings"), icon: BriefcaseBusiness },
         { label: "Community", title: t("community"), icon: Users },
-        { label: "Search", title: "Search users and workers", icon: Search },
-        { label: "My bookings", title: t("myBookings"), icon: FileText },
+        { label: "Search", title: tx("Search", "खोजें", "શોધો"), icon: Search},
+       { label: "My bookings", title: t("myBookings"), icon: FileText },
         { label: "Profile", title: t("profile"), icon: CircleUserRound }
       ]
     : [
         { label: "Overview", title: t("overview"), icon: Home },
         { label: "Community", title: t("community"), icon: Users },
-        { label: "Search", title: "Search users and workers", icon: Search },
-        { label: "Discover work & services", title: t("discoverWorkServices"), icon: Compass },
+        {label: "Search",title: tx("Search", "खोजें", "શોધો"), icon: Search},
+       { label: "Discover work & services", title: t("discoverWorkServices"), icon: Compass },
         { label: "My bookings", title: t("myBookings"), icon: FileText },
         { label: "Profile", title: t("profile"), icon: CircleUserRound }
       ];
-
-
 return (
   <div className="app-shell">
     <main className="main-area">
@@ -815,10 +996,13 @@ return (
               "Overview": t("overview"),
               "Community": t("community"),
               "Discover work & services": t("discover"),
+              "Search": tx("Search", "खोजें", "શોધો"),
               "My bookings": t("bookings"),
               "Profile": t("profile"),
               "User management": tx("User management", "यूज़र मैनेजमेंट", "યુઝર મેનેજમેન્ટ"),
+              "Analytics": tx("Analytics", "एनालिटिक्स", "એનાલિટિક્સ"),
               "Work moderation": tx("Work moderation", "वर्क मॉडरेशन", "વર્ક મોડરેશન"),
+              "Post moderation": tx("Post moderation", "पोस्ट मॉडरेशन", "પોસ્ટ મૉડરેશન"), 
               "My work listings": tx("My work listings", "मेरी वर्क लिस्टिंग", "મારી વર્ક લિસ્ટિંગ")
             }[page] || page)}
           </h1>
@@ -946,10 +1130,55 @@ return (
           </small>
         </div>
 
+        <button
+          type="button"
+          onClick={() => setShowNotificationSettings(prev => !prev)}
+          className="notification-settings-btn"
+        >
+          <Settings size={16} />
+          {tx("Settings", "सेटिंग्स", "સેટિંગ્સ")}
+        </button>
+
         <button onClick={markAllNotificationsRead}>
           {tx("Mark all read", "सभी पढ़े हुए करें", "બધાને વાંચેલા તરીકે ચિહ્નિત કરો")}
         </button>
       </div>
+
+<div className="notification-settings">
+  {showNotificationSettings && (
+    <>
+      <h4>{tx("Notification Settings", "नोटिफिकेशन सेटिंग्स", "નોટિફિકેશન સેટિંગ્સ")}</h4>
+
+      {[
+        ["like", "Like Notifications", "लाइक नोटिफिकेशन", "લાઈક નોટિફિકેશન"],
+        ["comment", "Comment Notifications", "कमेंट नोटिफिकेशन", "કમેન્ટ નોટિફિકેશન"],
+        ["follow", "Follow Notifications", "फॉलो नोटिफिकेशन", "ફોલો નોટિફિકેશન"],
+        ["booking", "Booking Notifications", "बुकिंग नोटिफिकेशन", "બુકિંગ નોટિફિકેશન"]
+      ].map(([type, en, hi, gu]) => (
+        <label key={type} style={{display:"flex", justifyContent:"space-between", padding:"10px 14px"}}>
+          <span>{tx(en, hi, gu)}</span>
+          <input
+            type="checkbox"
+            checked={notificationSettings[String(currentUser.id)]?.[type] !== false}
+            onChange={e => {
+              setNotificationSettings(prev => ({
+                ...prev,
+                [String(currentUser.id)]: {
+                  like: true,
+                  comment: true,
+                  follow: true,
+                  booking: true,
+                  ...(prev[String(currentUser.id)] || {}),
+                  [type]: e.target.checked
+                }
+              }));
+            }}
+          />
+        </label>
+      ))}
+    </>
+  )}
+</div>
 
       <div className="notification-list">
         {notifications
@@ -957,9 +1186,28 @@ return (
             String(item.recipientId) === String(currentUser.id)
           )
           .map(item => (
-            <button
-              key={item.id}
-              className={`notification-item ${item.read ? "read" : "unread"}`}
+           <div
+  key={item.id}
+  role="button"
+  tabIndex={0}
+  className={`notification-item ${item.read ? "read" : "unread"}`}
+  onKeyDown={event => {
+    if (
+      event.target === event.currentTarget &&
+      (event.key === "Enter" || event.key === " ")
+    ) {
+      event.preventDefault();
+      markNotificationRead(item.id);
+      setNotificationsOpen(false);
+      if (item.type === "follow" && item.actorId) {
+        setViewedProfileId(item.actorId);
+        navigate("Profile");
+        return;
+      }
+      if (item.postId) setSharedPostId(item.postId);
+      navigate(item.page || "Overview");
+    }
+  }}
               onClick={() => {
                 markNotificationRead(item.id);
                 setNotificationsOpen(false);
@@ -971,11 +1219,6 @@ return (
                   return;
                 }
 
-if (item.type === "follow" && item.actorId) {
-  setViewedProfileId(item.actorId);
-  navigate("Profile");
-  return;
-}
 
                 // Other notifications
                 if (item.postId) {
@@ -1035,11 +1278,20 @@ if (item.type === "follow" && item.actorId) {
                   )}
                 </small>
               </span>
-
+<button
+  type="button"
+  className="notification-delete-button"
+  onClick={event => {
+    event.stopPropagation();
+    deleteNotification(item.id);
+  }}
+>
+  {tx("Delete", "हटाएं", "દૂર કરો")}
+</button>
               {!item.read && (
                 <span className="notification-unread-dot" />
               )}
-            </button>
+            </div>
           ))}
 
         {notifications.filter(item =>
@@ -1061,11 +1313,17 @@ if (item.type === "follow" && item.actorId) {
         )}
       </div>
 
-      <div className="notification-panel-footer">
-        <button onClick={clearAllNotifications}>
-          {tx("Clear all notifications", "सभी सूचनाएं हटाएं", "બધી સૂચનાઓ દૂર કરો")}
-        </button>
-      </div>
+     
+<div className="notification-panel-footer">
+  <button type="button" onClick={clearAllNotifications}>
+    {tx(
+      "Clear all notifications",
+      "सभी सूचनाएं हटाएं",
+      "બધી સૂચનાઓ દૂર કરો"
+    )}
+  </button>
+</div>
+
     </div>
   )}
 </div>
@@ -1129,10 +1387,11 @@ if (item.type === "follow" && item.actorId) {
   )}
 
   {page === "Community" && (
-    <Community
-      users={users}
-      onOpenProfile={openMemberProfile}
-      posts={posts}
+   <Community
+  users={users}
+  onOpenProfile={openMemberProfile}
+  onToggleFollow={toggleFollow}
+  posts={posts}
       onLike={toggleLike}
       onPost={() => setShowPost(true)}
       user={currentUser}
@@ -1244,6 +1503,7 @@ if (item.type === "follow" && item.actorId) {
     <UserManagement
       users={users}
       onRole={(id, role) => {
+        
         setUsers(prev =>
           prev.map(item =>
             item.id === id ? { ...item, role } : item
@@ -1255,7 +1515,23 @@ if (item.type === "follow" && item.actorId) {
           "યુઝરની ભૂમિકા અપડેટ થઈ ગઈ."
         ));
       }}
-    />
+         onBlock={(id, blocked) => {
+        setUsers(prev =>
+          prev.map(item =>
+            item.id === id ? { ...item, blocked } : item
+          )
+        );
+
+        notify(
+          blocked
+            ? "User account blocked."
+            : "User account unblocked."
+        );
+      }} />
+  )}
+
+  {page === "Analytics" && (
+    <AdminAnalytics users={users} services={services} posts={posts} bookings={bookings} />
   )}
 
   {page === "Work moderation" && (
@@ -1271,8 +1547,53 @@ if (item.type === "follow" && item.actorId) {
           `${tx("Listing", "लिस्टिंग", "લિસ્ટિંગ")} ${status}.`
         );
       }}
+      onReport={(id, reported) => {
+        setServices(prev =>
+          prev.map(item => item.id === id ? { ...item, reported } : item)
+        );
+        notify(reported ? "Service marked as reported." : "Service report cleared.");
+      }}
     />
   )}
+
+
+{page === "Post moderation" && (
+  <PostModeration
+    posts={posts}
+    onRemove={id => {
+      setPosts(prev =>
+        prev.map(post =>
+          post.id === id
+            ? { ...post, moderationRemoved: true }
+            : post
+        )
+      );
+
+      notify(tx(
+        "Post removed successfully.",
+        "पोस्ट हटा दी गई।",
+        "પોસ્ટ દૂર કરવામાં આવી."
+      ));
+    }}
+    onRestore={id => {
+      setPosts(prev =>
+        prev.map(post =>
+          post.id === id
+            ? { ...post, moderationRemoved: false }
+            : post
+        )
+      );
+
+      notify(tx(
+        "Post restored successfully.",
+        "पोस्ट वापस आ गई।",
+        "પોસ્ટ પાછી આવી ગઈ."
+      ));
+    }}
+  />
+)}
+
+
 
   {page === "Bookings" && (
     <Bookings
@@ -1293,19 +1614,21 @@ if (item.type === "follow" && item.actorId) {
       >
         <Icon size={19} />
 
-        <span>
-          {({
-            "Overview": t("overview"),
-            "Community": t("community"),
-            "Discover work & services": t("discover"),
-            "My bookings": t("bookings"),
-            "Profile": t("profile"),
-            "My work listings": t("myWork"),
-            "User management": t("users"),
-            "Work moderation": t("moderation"),
-            "Bookings": t("bookings")
-          })[label] || label}
-        </span>
+      <span>
+  {({
+    "Overview": t("overview"),
+    "Community": t("community"),
+    "Search": tx("Search", "खोजें", "શોધો"),
+    "Discover work & services": t("discover"),
+    "My bookings": t("bookings"),
+    "Profile": t("profile"),
+    "My work listings": t("myWork"),
+    "User management": t("users"),
+    "Analytics": tx("Analytics", "एनालिटिक्स", "એનાલિટિક્સ"),
+    "Work moderation": t("moderation"),
+    "Bookings": t("bookings")
+  })[label] || label}
+</span>
       </button>
 
       {label === "Community" && !isAdmin && (
@@ -1944,6 +2267,7 @@ function AuthScreen({ mode, setMode, form, setForm, error, onSubmit }) {
           />
         </div>
 
+
         <div className="section-heading section-heading-spaced">
           <div>
             <span className="eyebrow">{t("getStarted")}</span>
@@ -2066,6 +2390,7 @@ function ActionCard({ icon: Icon, title, text, onClick }) {
 function Community({
   users = [],
   onOpenProfile = () => {},
+  onToggleFollow = () => {},
   posts,
   onLike,
   onPost,
@@ -2199,6 +2524,8 @@ function Community({
   };
 
   const tx = translations[language] || translations.en;
+  const followingIds = (user?.followingIds || user?.following || [])
+  .map(id => String(id));
 
   useEffect(() => {
     if (!highlightedPostId) return;
@@ -2285,7 +2612,7 @@ function Community({
           </button>
         </div>
 
-        {posts.filter(post => !post.archived).map(post => (
+        {posts.filter(post => !post.archived && !post.moderationRemoved).map(post => (
           <article
             className="post-card"
             id={`post-${post.id}`}
@@ -2300,69 +2627,113 @@ function Community({
                 : {}
             }
           >
-            <div className="post-author">
-              <button
-                type="button"
-                className="community-author-profile-link"
-                onClick={() => {
-                  const member = findPostAuthor(post);
-                  if (member?.id) onOpenProfile(member.id);
-                }}
-                aria-label={`Open ${post.author}'s profile`}
-              >
-                {renderMemberAvatar(findPostAuthor(post), post.author)}
-                <span className="community-author-copy">
-                  <strong>{post.author}</strong>
-                  <small>{post.role} · {post.city || tx.community}</small>
-                </span>
-              </button>
+         
+<div className="post-author">
+  <button
+    type="button"
+    className="community-author-profile-link"
+    onClick={() => {
+      const member = findPostAuthor(post);
+      if (member?.id) onOpenProfile(member.id);
+    }}
+    aria-label={`Open ${post.author}'s profile`}
+  >
+    {renderMemberAvatar(findPostAuthor(post), post.author)}
+    <span className="community-author-copy">
+      <strong>{post.author}</strong>
+      <small>{post.role} · {post.city || tx.community}</small>
+    </span>
+  </button>
 
-              {(post.authorId
-                ? String(post.authorId) === String(currentUserId)
-                : post.author === user.name
-              ) && (
-                <div className="post-menu-wrapper">
-                  <button
-                    type="button"
-                    className="icon-button post-more"
-                    aria-label={tx.more}
-                    onClick={() =>
-                      setOpenPostMenu(
-                        openPostMenu === post.id ? null : post.id
-                      )
-                    }
-                  >
-                    <span>···</span>
-                  </button>
+  {(() => {
+    const member = findPostAuthor(post);
 
-                  {openPostMenu === post.id && (
-                    <div className="post-dropdown">
-                      <button onClick={() => onEditPost(post)}>
-                        ✏️ {tx.edit}
-                      </button>
+    const isOwnPost = post.authorId
+      ? String(post.authorId) === String(currentUserId)
+      : String(post.author).trim().toLowerCase() ===
+        String(user?.name || "").trim().toLowerCase();
 
-                      <button onClick={() =>
-                        onTogglePostSetting(post.id, "hideLikes")
-                      }>
-                        ❤️ {post.hideLikes ? tx.showLikes : tx.hideLikes}
-                      </button>
+    const followingIds = (
+      user?.followingIds || user?.following || []
+    ).map(id => String(id));
 
-                      <button onClick={() =>
-                        onTogglePostSetting(post.id, "commentsDisabled")
-                      }>
-                        💬 {post.commentsDisabled
-                          ? tx.turnOnComments
-                          : tx.turnOffComments}
-                      </button>
+    const isFollowing =
+      member?.id && followingIds.includes(String(member.id));
 
-                      <button onClick={() => onArchivePost(post.id)}>
-                        📦 {tx.archive}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+    return (
+      <div className="post-author-actions">
+
+        {!isOwnPost && member?.id && (
+          <button
+            type="button"
+            className={`people-follow-button ${isFollowing ? "following" : ""}`}
+            onClick={() => onToggleFollow(member.id)}
+          >
+            {isFollowing
+              ? language === "hi"
+                ? "फ़ॉलो कर रहे हैं"
+                : language === "gu"
+                ? "ફોલો કરી રહ્યા છો"
+                : "Following"
+              : language === "hi"
+              ? "फ़ॉलो करें"
+              : language === "gu"
+              ? "ફોલો કરો"
+              : "Follow"}
+          </button>
+        )}
+
+        {isOwnPost && (
+          <div className="post-menu-wrapper">
+            <button
+              type="button"
+              className="icon-button post-more"
+              aria-label={tx.more}
+              onClick={() =>
+                setOpenPostMenu(
+                  openPostMenu === post.id ? null : post.id
+                )
+              }
+            >
+              <span>···</span>
+            </button>
+
+            {openPostMenu === post.id && (
+              <div className="post-dropdown">
+                <button onClick={() => onEditPost(post)}>
+                  ✏️ {tx.edit}
+                </button>
+
+                <button
+                  onClick={() =>
+                    onTogglePostSetting(post.id, "hideLikes")
+                  }
+                >
+                  ❤️ {post.hideLikes ? tx.showLikes : tx.hideLikes}
+                </button>
+
+                <button
+                  onClick={() =>
+                    onTogglePostSetting(post.id, "commentsDisabled")
+                  }
+                >
+                  💬 {post.commentsDisabled
+                    ? tx.turnOnComments
+                    : tx.turnOffComments}
+                </button>
+
+                <button onClick={() => onArchivePost(post.id)}>
+                  📦 {tx.archive}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  })()}
+</div>
+
 
             {post.text && <p>{post.text}</p>}
 
@@ -3135,6 +3506,8 @@ function Bookings({ bookings, admin, provider, onUpdate }) {
 
 
 function PeopleSearch({ users = [], currentUser, onToggleFollow, onOpenProfile }) {
+  const { language } = useLanguage();
+  const tx = (en, hi, gu) => language === "hi" ? hi : language === "gu" ? gu : en;
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
 
@@ -3160,9 +3533,9 @@ function PeopleSearch({ users = [], currentUser, onToggleFollow, onOpenProfile }
     <div className="page-stack people-search-page">
       <div className="section-heading">
         <div>
-          <span className="eyebrow">DISCOVER PEOPLE</span>
-          <h2>Find Users & Workers</h2>
-          <p>Search people and follow their profiles.</p>
+          <span className="eyebrow">{tx("DISCOVER PEOPLE", "लोगों को खोजें", "લોકોને શોધો")}</span>
+          <h2>{tx("Find Users & Workers", "यूज़र और वर्कर खोजें", "યુઝર અને વર્કર શોધો")}</h2>
+          <p>{tx("Search people and follow their profiles.", "लोगों को खोजें और उनकी प्रोफ़ाइल फ़ॉलो करें।", "લોકોને શોધો અને તેમની પ્રોફાઇલ ફોલો કરો.")}</p>
         </div>
       </div>
 
@@ -3172,7 +3545,7 @@ function PeopleSearch({ users = [], currentUser, onToggleFollow, onOpenProfile }
           type="search"
           value={query}
           onChange={event => setQuery(event.target.value)}
-          placeholder="Search by name or city..."
+          placeholder={tx("Search by name or city...", "नाम या शहर से खोजें...", "નામ અથવા શહેરથી શોધો...")}
         />
       </label>
 
@@ -3181,19 +3554,19 @@ function PeopleSearch({ users = [], currentUser, onToggleFollow, onOpenProfile }
           className={filter === "all" ? "active" : ""}
           onClick={() => setFilter("all")}
         >
-          All
+          {tx("All", "सभी", "બધા")}
         </button>
         <button
           className={filter === "user" ? "active" : ""}
           onClick={() => setFilter("user")}
         >
-          Users
+          {tx("Users", "यूज़र", "યુઝર્સ")}
         </button>
         <button
           className={filter === "worker" ? "active" : ""}
           onClick={() => setFilter("worker")}
         >
-          Workers
+          {tx("Workers", "वर्कर्स", "વર્કર્સ")}
         </button>
       </div>
 
@@ -3220,7 +3593,7 @@ function PeopleSearch({ users = [], currentUser, onToggleFollow, onOpenProfile }
 
                 <span className="people-search-info">
                   <strong>{name}</strong>
-                  <small>{isWorker ? "Worker" : "User"}{person.city ? ` · ${person.city}` : ""}</small>
+                  <small>{isWorker ? tx("Worker", "वर्कर", "વર્કર") : tx("User", "यूज़र", "યુઝર")}{person.city ? ` · ${person.city}` : ""}</small>
                 </span>
               </button>
 
@@ -3228,7 +3601,7 @@ function PeopleSearch({ users = [], currentUser, onToggleFollow, onOpenProfile }
                 className={`people-follow-button ${isFollowing ? "following" : ""}`}
                 onClick={() => onToggleFollow(person.id)}
               >
-                {isFollowing ? "Following" : "Follow"}
+                {isFollowing ? tx("Following", "फ़ॉलो कर रहे हैं", "ફોલો કરી રહ્યા છો") : tx("Follow", "फ़ॉलो करें", "ફોલો કરો")}
               </button>
             </article>
           );
@@ -3237,8 +3610,8 @@ function PeopleSearch({ users = [], currentUser, onToggleFollow, onOpenProfile }
         {people.length === 0 && (
           <div className="notification-empty">
             <Search size={25} />
-            <strong>No people found</strong>
-            <small>Try another name or select a different filter.</small>
+            <strong>{tx("No people found", "कोई व्यक्ति नहीं मिला", "કોઈ વ્યક્તિ મળી નથી")}</strong>
+            <small>{tx("Try another name or select a different filter.", "कोई दूसरा नाम खोजें या अलग फ़िल्टर चुनें।", "બીજું નામ શોધો અથવા અલગ ફિલ્ટર પસંદ કરો.")}</small>
           </div>
         )}
       </div>
@@ -3437,7 +3810,7 @@ function ProfilePage({
         );
       })() : activeTab === "posts" ? (
         <div className="profile-social-posts">
-          {profilePosts.filter(post => !post.archived).map(post => (
+          {profilePosts.filter(post => !post.archived && !post.moderationRemoved).map(post => (
             <button type="button" className="profile-grid-tile" id={`profile-post-${post.id}`} key={post.id}
               onClick={() => setSelectedPostId(post.id)} aria-label="Open post">
               {post.image ? <img src={post.image} alt={post.text || "Community post"} /> : <span className="profile-grid-text">{post.text || "ApanaSphere post"}</span>}
@@ -3445,7 +3818,7 @@ function ProfilePage({
               {post.images?.length > 1 && <span className="profile-grid-multiple"><Layers size={17}/></span>}
             </button>
           ))}
-          {!profilePosts.some(post => !post.archived) && <p className="profile-follow-empty">{noPostsLabel}</p>}
+          {!profilePosts.some(post => !post.archived && !post.moderationRemoved) && <p className="profile-follow-empty">{noPostsLabel}</p>}
         </div>
       ) : peoplePanel()}
 
@@ -3458,213 +3831,988 @@ function ProfilePage({
   );
 }
 
-function UserManagement({ users, onRole }) {
-  const { language } = useLanguage();
 
-  const translations = {
+function UserManagement({ users, onRole, onBlock }) {
+  const { language } = useLanguage();
+  const [searchText, setSearchText] = useState("");
+  const [roleFilter, setRoleFilter] = useState("all");
+
+  const labels = {
     en: {
-      eyebrow: "ADMIN MODULE",
-      heading: "User management",
-      intro: "Review registered accounts and manage module access.",
+      heading: "User Management",
+      intro: "Search members and manage their ApanaSphere module access.",
+      search: "Search by name, email or city...",
+      all: "All members",
+      user: "Users",
+      worker: "Workers",
+      admin: "Admins",
       member: "Member",
       email: "Email",
-      access: "Module access",
+      city: "City",
+      role: "Module access",
       joined: "Joined",
-      user: "User",
-      work: "Work (worker)",
-      admin: "Admin"
+      noResults: "No matching members found.",
+      total: "Total members",
+      change: "Role updated successfully."
     },
     hi: {
-      eyebrow: "एडमिन मॉड्यूल",
       heading: "यूज़र मैनेजमेंट",
-      intro: "रजिस्टर्ड अकाउंट देखें और मॉड्यूल एक्सेस मैनेज करें।",
+      intro: "सदस्यों को खोजें और उनका मॉड्यूल एक्सेस मैनेज करें।",
+      search: "नाम, ईमेल या शहर से खोजें...",
+      all: "सभी सदस्य",
+      user: "यूज़र",
+      worker: "वर्कर",
+      admin: "एडमिन",
       member: "सदस्य",
       email: "ईमेल",
-      access: "मॉड्यूल एक्सेस",
-      joined: "जुड़ने की तारीख",
-      user: "यूज़र",
-      work: "वर्क (वर्कर)",
-      admin: "एडमिन"
+      city: "शहर",
+      role: "मॉड्यूल एक्सेस",
+      joined: "जुड़े",
+      noResults: "कोई सदस्य नहीं मिला।",
+      total: "कुल सदस्य",
+      change: "रोल अपडेट हो गया।"
     },
     gu: {
-      eyebrow: "એડમિન મોડ્યુલ",
       heading: "યુઝર મેનેજમેન્ટ",
-      intro: "રજિસ્ટર્ડ એકાઉન્ટ તપાસો અને મોડ્યુલ ઍક્સેસ મેનેજ કરો.",
+      intro: "સભ્યો શોધો અને તેમનો મોડ્યુલ ઍક્સેસ મેનેજ કરો.",
+      search: "નામ, ઈમેલ અથવા શહેરથી શોધો...",
+      all: "બધા સભ્યો",
+      user: "યુઝર",
+      worker: "વર્કર",
+      admin: "એડમિન",
       member: "સભ્ય",
       email: "ઈમેલ",
-      access: "મોડ્યુલ ઍક્સેસ",
-      joined: "જોડાયાની તારીખ",
-      user: "યુઝર",
-      work: "વર્ક (વર્કર)",
-      admin: "એડમિન"
+      city: "શહેર",
+      role: "મોડ્યુલ ઍક્સેસ",
+      joined: "જોડાયા",
+      noResults: "કોઈ સભ્ય મળ્યો નથી.",
+      total: "કુલ સભ્યો",
+      change: "રોલ અપડેટ થયો."
     }
   };
 
-  const tx = translations[language] || translations.en;
+  const tx = labels[language] || labels.en;
+
+  const filteredUsers = users.filter(user => {
+    const query = searchText.toLowerCase();
+
+    const matchesSearch =
+      `${user.name || ""} ${user.email || ""} ${user.city || ""}`
+        .toLowerCase()
+        .includes(query);
+
+    const matchesRole =
+      roleFilter === "all" || user.role === roleFilter;
+
+    return matchesSearch && matchesRole;
+  });
+
+  const workers = users.filter(user => user.role === "services").length;
+  const regularUsers = users.filter(user => user.role === "user").length;
+  const admins = users.filter(user => user.role === "admin").length;
 
   return (
     <div className="page-stack">
-
       <div className="section-heading">
         <div>
-          <span className="eyebrow">{tx.eyebrow}</span>
+          <span className="eyebrow">ADMIN MODULE</span>
           <h2>{tx.heading}</h2>
           <p>{tx.intro}</p>
         </div>
       </div>
 
-      <div className="table-card">
+      <div className="metric-grid">
+        <Metric
+          icon={Users}
+          label={tx.total}
+          value={users.length}
+          note="ApanaSphere accounts"
+        />
+        <Metric
+          icon={CircleUserRound}
+          label={tx.user}
+          value={regularUsers}
+          note="Community members"
+        />
+        <Metric
+          icon={BriefcaseBusiness}
+          label={tx.worker}
+          value={workers}
+          note="Service providers"
+        />
+        <Metric
+          icon={ShieldCheck}
+          label={tx.admin}
+          value={admins}
+          note="Platform admins"
+        />
+      </div>
 
+      <div className="section-heading section-heading-spaced">
+        <div>
+          <h2>{tx.member}</h2>
+          <p>{filteredUsers.length} / {users.length} {tx.total}</p>
+        </div>
+      </div>
+
+      <div className="admin-user-toolbar">
+        <input
+          type="search"
+          value={searchText}
+          onChange={event => setSearchText(event.target.value)}
+          placeholder={tx.search}
+          className="admin-search-input"
+        />
+
+        <select
+          value={roleFilter}
+          onChange={event => setRoleFilter(event.target.value)}
+          className="admin-filter-select"
+        >
+          <option value="all">{tx.all}</option>
+          <option value="user">{tx.user}</option>
+          <option value="services">{tx.worker}</option>
+         
+        </select>
+      </div>
+
+      <div className="table-card">
         <div className="table-head">
           <strong>{tx.member}</strong>
           <strong>{tx.email}</strong>
-          <strong>{tx.access}</strong>
+          <strong>{tx.city}</strong>
+          <strong>{tx.role}</strong>
           <strong>{tx.joined}</strong>
         </div>
 
-        {users.map(user => (
-          <div className="table-row" key={user.id}>
-
+        {filteredUsers.map(user => (
+          <div className="table-row admin-user-row" key={user.id}>
             <div className="member-cell">
               <div className="avatar avatar-tiny">
                 {initials(user.name)}
               </div>
-              <strong>{user.name}</strong>
+              <strong>{user.name || "Member"}</strong>
             </div>
 
             <span>{user.email}</span>
+            <span>{user.city || "—"}</span>
 
             <select
-              value={user.role}
+              value={user.role || "user"}
               disabled={user.role === "admin"}
-              onChange={e => onRole(user.id, e.target.value)}
+             onChange={event => {
+  const newRole = event.target.value;
+  const oldRole = user.role || "user";
+
+  if (newRole === oldRole) return;
+
+  const confirmed = window.confirm(
+   language === "hi"
+  ? `क्या आप ${user.name} की भूमिका ${oldRole} से ${newRole} करना चाहते हैं?`
+  : language === "gu"
+    ? `શું તમે ${user.name} નો રોલ ${oldRole} થી ${newRole} કરવા માંગો છો?`
+    : `Are you sure you want to change ${user.name}'s role from ${oldRole} to ${newRole}?`
+  );
+
+  if (confirmed) {
+    onRole(user.id, newRole);
+  }
+}}
+              aria-label={`Change role for ${user.name}`}
             >
               <option value="user">{tx.user}</option>
-              <option value="services">{tx.work}</option>
+              <option value="services">{tx.worker}</option>
               <option value="admin">{tx.admin}</option>
-            </select>
+           </select>
 
-            <span>
-              {new Date(user.createdAt).toLocaleDateString(
-                language === "hi"
-                  ? "hi-IN"
-                  : language === "gu"
-                    ? "gu-IN"
-                    : "en-IN"
-              )}
+{user.role !== "admin" && (
+  <button
+    type="button"
+    onClick={() => {
+      const action = user.blocked ? "unblock" : "block";
+
+      if (
+        window.confirm(
+         language === "hi"
+  ? `क्या आप ${user.name} का अकाउंट ${user.blocked ? "अनब्लॉक" : "ब्लॉक"} करना चाहते हैं?`
+  : language === "gu"
+    ? `શું તમે ${user.name} નું એકાઉન્ટ ${user.blocked ? "અનબ્લોક" : "બ્લોક"} કરવા માંગો છો?`
+    : `Are you sure you want to ${action} ${user.name}'s account?`
+        )
+      ) {
+        onBlock(user.id, !user.blocked);
+      }
+    }}
+    style={{
+      marginTop: "6px",
+      padding: "5px 10px",
+      borderRadius: "6px",
+      cursor: "pointer"
+    }}
+  >
+   {user.blocked
+  ? language === "hi"
+    ? "अनब्लॉक"
+    : language === "gu"
+      ? "અનબ્લોક"
+      : "Unblock"
+  : language === "hi"
+    ? "ब्लॉक"
+    : language === "gu"
+      ? "બ્લોક"
+      : "Block"}
+  </button>
+)}
+
+<span>
+  {user.createdAt
+                ? new Date(user.createdAt).toLocaleDateString(
+                    language === "hi"
+                      ? "hi-IN"
+                      : language === "gu"
+                        ? "gu-IN"
+                        : "en-IN"
+                  )
+                : "—"}
             </span>
-
           </div>
         ))}
 
+               {filteredUsers.length === 0 && (
+          <div className="empty-state">
+            <Users size={25} />
+            <p>{tx.noResults}</p>
+          </div>
+        )}
       </div>
+
+     
+      {/* Blocked Users List */}
+      <div className="section-heading section-heading-spaced">
+        <div>
+          <h2>
+            {language === "hi"
+              ? "ब्लॉक किए गए यूज़र"
+              : language === "gu"
+                ? "બ્લોક કરેલા યુઝર્સ"
+                : "Blocked Users"}
+          </h2>
+          <p>
+            {users.filter(user => user.blocked && user.role !== "admin").length}{" "}
+            {language === "hi"
+              ? "ब्लॉक किए गए अकाउंट"
+              : language === "gu"
+                ? "બ્લોક કરેલા એકાઉન્ટ"
+                : "blocked accounts"}
+          </p>
+        </div>
+      </div>
+
+      <div className="table-card">
+        {users.filter(user => user.blocked && user.role !== "admin").map(user => (
+          <div className="table-row admin-user-row" key={user.id}>
+            <div className="member-cell">
+              <div className="avatar avatar-tiny">
+                {initials(user.name)}
+              </div>
+              <strong>{user.name || "Member"}</strong>
+            </div>
+
+            <span>{user.email}</span>
+            <span>{user.city || "—"}</span>
+            <span>
+              {language === "hi"
+                ? "ब्लॉक"
+                : language === "gu"
+                  ? "બ્લોક"
+                  : "Blocked"}
+            </span>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm(
+                  language === "hi"
+                    ? `क्या आप ${user.name} को अनब्लॉक करना चाहते हैं?`
+                    : language === "gu"
+                      ? `શું તમે ${user.name} ને અનબ્લોક કરવા માંગો છો?`
+                      : `Are you sure you want to unblock ${user.name}?`
+                )) {
+                  onBlock(user.id, false);
+                }
+              }}
+            >
+              {language === "hi"
+                ? "अनब्लॉक"
+                : language === "gu"
+                  ? "અનબ્લોક"
+                  : "Unblock"}
+            </button>
+          </div>
+        ))}
+
+        {users.filter(user => user.blocked && user.role !== "admin").length === 0 && (
+          <div className="empty-state">
+            <Users size={25} />
+            <p>
+              {language === "hi"
+                ? "कोई ब्लॉक यूज़र नहीं मिला।"
+                : language === "gu"
+                  ? "કોઈ બ્લોક કરેલો યુઝર મળ્યો નથી."
+                  : "No blocked users found."}
+            </p>
+          </div>
+        )}
+      </div>
+
     </div>
   );
 }
 
 
-function ServiceModeration({ services, onStatus }) {
-  const { language } = useLanguage();
 
-  const translations = {
+function AdminAnalytics({ users, services, posts, bookings }) {
+  const { language } = useLanguage();
+  const words = {
+    en: { heading: "Platform analytics", intro: "A live snapshot of activity across ApanaSphere.", members: "Total members", workers: "Service providers", listings: "Total listings", posts: "Community posts", bookings: "Total bookings", active: "Active listings", hidden: "Hidden listings", approved: "Completed bookings", pending: "Pending bookings", rejected: "Cancelled bookings", last7: "New members · last 7 days", noData: "No activity recorded", all: "All members", user: "Community users", admin: "Admins", worker: "Providers", bookingStatus: "Booking status", listingStatus: "Listing status" },
+    hi: { heading: "प्लेटफ़ॉर्म एनालिटिक्स", intro: "ApanaSphere की गतिविधियों की लाइव झलक।", members: "कुल सदस्य", workers: "सेवा प्रदाता", listings: "कुल लिस्टिंग", posts: "कम्युनिटी पोस्ट", bookings: "कुल बुकिंग", active: "सक्रिय लिस्टिंग", hidden: "छिपी लिस्टिंग", approved: "पूरी हुई बुकिंग", pending: "लंबित बुकिंग", rejected: "रद्द बुकिंग", last7: "पिछले 7 दिनों में नए सदस्य", noData: "अभी कोई गतिविधि दर्ज नहीं", all: "सभी सदस्य", user: "कम्युनिटी यूज़र", admin: "एडमिन", worker: "प्रदाता", bookingStatus: "बुकिंग स्थिति", listingStatus: "लिस्टिंग स्थिति" },
+    gu: { heading: "પ્લેટફોર્મ એનાલિટિક્સ", intro: "ApanaSphere પરની પ્રવૃત્તિઓની લાઇવ ઝલક.", members: "કુલ સભ્યો", workers: "સેવા પ્રદાતાઓ", listings: "કુલ લિસ્ટિંગ", posts: "કમ્યુનિટી પોસ્ટ", bookings: "કુલ બુકિંગ", active: "સક્રિય લિસ્ટિંગ", hidden: "છુપાવેલ લિસ્ટિંગ", approved: "પૂર્ણ બુકિંગ", pending: "બાકી બુકિંગ", rejected: "રદ બુકિંગ", last7: "છેલ્લા 7 દિવસમાં નવા સભ્યો", noData: "હજુ કોઈ પ્રવૃત્તિ નોંધાઈ નથી", all: "બધા સભ્યો", user: "કમ્યુનિટી યુઝર્સ", admin: "એડમિન", worker: "પ્રોવાઇડર્સ", bookingStatus: "બુકિંગ સ્થિતિ", listingStatus: "લિસ્ટિંગ સ્થિતિ" }
+  };
+  const tx = words[language] || words.en;
+  const regularUsers = users.filter(x => x.role === "user").length;
+  const providers = users.filter(x => x.role === "services").length;
+  const admins = users.filter(x => x.role === "admin").length;
+  const activeServices = services.filter(x => x.status === "active").length;
+  const hiddenServices = services.filter(x => x.status !== "active").length;
+  const completed = bookings.filter(x => String(x.status || "").toLowerCase() === "completed").length;
+  const cancelled = bookings.filter(x => String(x.status || "").toLowerCase() === "cancelled").length;
+  const pending = bookings.length - completed - cancelled;
+  const today = new Date();
+  const dayLabels = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(today);
+    d.setDate(today.getDate() - (6 - i));
+    return d;
+  });
+  const daily = dayLabels.map(d => {
+    const count = users.filter(u => {
+      const created = u.createdAt ? new Date(u.createdAt) : null;
+      return created && !Number.isNaN(created.getTime()) && created.toDateString() === d.toDateString();
+    }).length;
+    return { label: d.toLocaleDateString(language === "hi" ? "hi-IN" : language === "gu" ? "gu-IN" : "en-IN", { weekday: "short" }), count };
+  });
+  const maxDaily = Math.max(1, ...daily.map(x => x.count));
+  const cards = [
+    { icon: Users, label: tx.members, value: users.length, note: `${regularUsers} ${tx.user} · ${admins} ${tx.admin}` },
+    { icon: BriefcaseBusiness, label: tx.workers, value: providers, note: tx.worker },
+    { icon: Layers, label: tx.listings, value: services.length, note: `${activeServices} ${tx.active}` },
+    { icon: MessageCircle, label: tx.posts, value: posts.filter(x => !x.moderationRemoved).length, note: tx.all },
+    { icon: FileText, label: tx.bookings, value: bookings.length, note: `${completed} ${tx.approved}` }
+  ];
+  return (
+    <div className="page-stack">
+      <div className="section-heading"><div><span className="eyebrow">ADMIN MODULE</span><h2>{tx.heading}</h2><p>{tx.intro}</p></div></div>
+      <div className="metric-grid">
+        {cards.map(({ icon: Icon, label, value, note }) => <Metric key={label} icon={Icon} label={label} value={value} note={note} />)}
+      </div>
+      <div className="grid-two">
+        <section className="table-card" style={{ padding: 22 }}>
+          <div className="section-heading"><div><h2>{tx.last7}</h2></div></div>
+          <div style={{ display: "flex", alignItems: "end", gap: 12, minHeight: 190, paddingTop: 18 }}>
+            {daily.map((item, i) => <div key={i} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 8, minWidth: 0 }}>
+              <strong style={{ fontSize: 12 }}>{item.count}</strong>
+              <div style={{ width: "100%", height: 125, display: "flex", alignItems: "end", background: "var(--soft, #e9f5f0)", borderRadius: 8, overflow: "hidden" }}>
+                <div style={{ width: "100%", height: `${Math.max(item.count ? 8 : 2, item.count / maxDaily * 100)}%`, background: "var(--green, #087f68)", borderRadius: 8 }} />
+              </div>
+              <span style={{ fontSize: 11, opacity: .75 }}>{item.label}</span>
+            </div>)}
+          </div>
+        </section>
+        <section className="table-card" style={{ padding: 22 }}>
+          <div className="section-heading"><div><h2>{tx.bookingStatus}</h2></div></div>
+          {[{ label: tx.approved, value: completed }, { label: tx.pending, value: pending }, { label: tx.rejected, value: cancelled }].map((item, i) => <div key={item.label} style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "14px 0", borderBottom: "1px solid var(--border, #e7ece9)" }}><span>{item.label}</span><strong>{item.value}</strong></div>)}
+          <div className="section-heading section-heading-spaced"><div><h2>{tx.listingStatus}</h2></div></div>
+          <div style={{ display: "flex", justifyContent: "space-between", padding: "10px 0" }}><span>{tx.active}</span><strong>{activeServices}</strong></div>
+          <div style={{ display: "flex", justifyContent: "space-between", padding: "10px 0" }}><span>{tx.hidden}</span><strong>{hiddenServices}</strong></div>
+              </section>
+      </div>
+
+      {/* Additional platform growth insights */}
+      <AdminOverviewInsights
+        users={users}
+        services={services}
+        bookings={bookings}
+      />
+
+    </div>
+  );
+}
+
+
+function AdminOverviewInsights({ users = [], services = [], bookings = [] }) {
+  const { language } = useLanguage();
+  const copy = {
     en: {
-      eyebrow: "ADMIN MODULE",
-      heading: "Service moderation",
-      intro: "Keep marketplace listings accurate and appropriate.",
-      service: "Service",
-      provider: "Provider",
-      price: "Price",
-      status: "Status",
-      action: "Action",
-      hide: "Hide listing",
-      restore: "Restore",
-      active: "Active",
-      hidden: "Hidden"
+      title: "Platform growth insights", intro: "A clear view of registrations, work categories and city-wise activity.",
+      users: "Total users", providers: "Service providers", services: "Total services", bookings: "Total bookings",
+      monthly: "Monthly registrations", categories: "Most popular work categories", cities: "City-wise user statistics",
+      growth: "Platform growth report", current: "This month", previous: "Last month",
+      newUsers: "New users", newServices: "New services", newBookings: "New bookings", noData: "No data available yet",
+      usersSuffix: "users", change: "Change"
     },
     hi: {
-      eyebrow: "एडमिन मॉड्यूल",
-      heading: "सेवा मॉडरेशन",
-      intro: "मार्केटप्लेस की लिस्टिंग को सही और उपयुक्त रखें।",
-      service: "सेवा",
-      provider: "प्रदाता",
-      price: "कीमत",
-      status: "स्थिति",
-      action: "एक्शन",
-      hide: "लिस्टिंग छिपाएँ",
-      restore: "वापस दिखाएँ",
-      active: "सक्रिय",
-      hidden: "छिपाई गई"
+      title: "प्लेटफ़ॉर्म ग्रोथ इनसाइट्स", intro: "रजिस्ट्रेशन, काम की श्रेणियों और शहर के अनुसार गतिविधि देखें।",
+      users: "कुल यूज़र", providers: "सेवा प्रदाता", services: "कुल सेवाएँ", bookings: "कुल बुकिंग",
+      monthly: "मासिक रजिस्ट्रेशन", categories: "सबसे लोकप्रिय काम की श्रेणियाँ", cities: "शहर के अनुसार यूज़र आँकड़े",
+      growth: "प्लेटफ़ॉर्म ग्रोथ रिपोर्ट", current: "इस महीने", previous: "पिछले महीने",
+      newUsers: "नए यूज़र", newServices: "नई सेवाएँ", newBookings: "नई बुकिंग", noData: "अभी डेटा उपलब्ध नहीं है",
+      usersSuffix: "यूज़र", change: "बदलाव"
     },
     gu: {
-      eyebrow: "એડમિન મોડ્યુલ",
-      heading: "સેવા મૉડરેશન",
-      intro: "માર્કેટપ્લેસની લિસ્ટિંગ યોગ્ય અને સાચી રાખો.",
-      service: "સેવા",
-      provider: "પ્રોવાઇડર",
-      price: "કિંમત",
-      status: "સ્થિતિ",
+      title: "પ્લેટફોર્મ ગ્રોથ ઇન્સાઇટ્સ", intro: "રજિસ્ટ્રેશન, કામની કેટેગરી અને શહેર પ્રમાણેની પ્રવૃત્તિ જુઓ.",
+      users: "કુલ યુઝર્સ", providers: "સેવા પ્રદાતાઓ", services: "કુલ સેવાઓ", bookings: "કુલ બુકિંગ",
+      monthly: "માસિક રજિસ્ટ્રેશન", categories: "સૌથી લોકપ્રિય કામની કેટેગરી", cities: "શહેર પ્રમાણે યુઝર આંકડા",
+      growth: "પ્લેટફોર્મ ગ્રોથ રિપોર્ટ", current: "આ મહિને", previous: "ગયા મહિને",
+      newUsers: "નવા યુઝર્સ", newServices: "નવી સેવાઓ", newBookings: "નવું બુકિંગ", noData: "હજુ ડેટા ઉપલબ્ધ નથી",
+      usersSuffix: "યુઝર્સ", change: "ફેરફાર"
+    }
+  };
+  const tx = copy[language] || copy.en;
+  const locale = language === "hi" ? "hi-IN" : language === "gu" ? "gu-IN" : "en-IN";
+
+  const toDate = value => {
+    if (!value) return null;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+  };
+  const userOnly = users.filter(item => item.role !== "admin");
+  const providerCount = users.filter(item => item.role === "services").length;
+  const regularUserCount = users.filter(item => item.role === "user").length;
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const previousMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+
+  const inRange = (items, start, end) => items.filter(item => {
+    const date = toDate(item.createdAt);
+    return date && date >= start && date < end;
+  }).length;
+
+  const monthly = Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(now.getFullYear(), now.getMonth() - 5 + index, 1);
+    const next = new Date(date.getFullYear(), date.getMonth() + 1, 1);
+    return {
+      label: date.toLocaleDateString(locale, { month: "short" }),
+      count: inRange(userOnly, date, next)
+    };
+  });
+  const maxMonthly = Math.max(1, ...monthly.map(item => item.count));
+
+  const categoryMap = {};
+  services.forEach(item => {
+    const category = String(item.category || "Other").trim() || "Other";
+    categoryMap[category] = (categoryMap[category] || 0) + 1;
+  });
+  const categories = Object.entries(categoryMap).sort((a, b) => b[1] - a[1]).slice(0, 6);
+
+  const cityMap = {};
+  userOnly.forEach(item => {
+    const city = String(item.city || item.location || "Not specified").trim() || "Not specified";
+    cityMap[city] = (cityMap[city] || 0) + 1;
+  });
+  const cities = Object.entries(cityMap).sort((a, b) => b[1] - a[1]).slice(0, 6);
+
+  const growthRows = [
+    { label: tx.newUsers, current: inRange(userOnly, monthStart, nextMonth), previous: inRange(userOnly, previousMonth, monthStart) },
+    { label: tx.newServices, current: inRange(services, monthStart, nextMonth), previous: inRange(services, previousMonth, monthStart) },
+    { label: tx.newBookings, current: inRange(bookings, monthStart, nextMonth), previous: inRange(bookings, previousMonth, monthStart) }
+  ];
+  const growthText = (current, previous) => {
+    if (current === previous) return "0%";
+    if (previous === 0) return current > 0 ? "+100%*" : "0%";
+    const value = Math.round(((current - previous) / previous) * 100);
+    return `${value > 0 ? "+" : ""}${value}%`;
+  };
+  const cardStyle = { padding: 20, minWidth: 0 };
+  const muted = { color: "var(--muted, #758780)", fontSize: 12 };
+  const line = { borderBottom: "1px solid var(--border, #e7ece9)", padding: "12px 0" };
+
+  return (
+    <section className="page-stack" style={{ gap: 16, marginTop: 26 }}>
+      <div className="section-heading">
+        <div><span className="eyebrow">ADMIN ANALYTICS</span><h2>{tx.title}</h2><p>{tx.intro}</p></div>
+      </div>
+
+      <div className="metric-grid">
+        <Metric icon={Users} label={tx.users} value={regularUserCount} note={`${regularUserCount} ${tx.usersSuffix}`} />
+        <Metric icon={BriefcaseBusiness} label={tx.providers} value={providerCount} note={tx.providers} />
+        <Metric icon={Layers} label={tx.services} value={services.length} note={tx.services} />
+        <Metric icon={FileText} label={tx.bookings} value={bookings.length} note={tx.bookings} />
+      </div>
+
+      <div className="grid-two">
+        <section className="table-card" style={cardStyle}>
+          <div className="section-heading"><div><h2>{tx.monthly}</h2></div></div>
+          <div style={{ display: "flex", alignItems: "end", gap: 10, minHeight: 175, paddingTop: 16 }}>
+            {monthly.map((item, index) => (
+              <div key={`${item.label}-${index}`} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 7 }}>
+                <strong style={{ fontSize: 12 }}>{item.count}</strong>
+                <div style={{ width: "100%", height: 112, display: "flex", alignItems: "end", overflow: "hidden", borderRadius: 8, background: "var(--soft, #e9f5f0)" }}>
+                  <div style={{ width: "100%", height: `${item.count ? Math.max(7, item.count / maxMonthly * 100) : 2}%`, background: "var(--green, #087f68)", borderRadius: 8 }} />
+                </div>
+                <span style={{ ...muted, fontSize: 11 }}>{item.label}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="table-card" style={cardStyle}>
+          <div className="section-heading"><div><h2>{tx.categories}</h2></div></div>
+          {categories.length ? categories.map(([name, count]) => (
+            <div key={name} style={line}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 7 }}><strong>{name}</strong><strong>{count}</strong></div>
+              <div style={{ height: 7, borderRadius: 20, background: "var(--soft, #e9f5f0)", overflow: "hidden" }}>
+                <div style={{ width: `${count / Math.max(1, categories[0][1]) * 100}%`, height: "100%", borderRadius: 20, background: "var(--green, #087f68)" }} />
+              </div>
+            </div>
+          )) : <p style={muted}>{tx.noData}</p>}
+        </section>
+
+        <section className="table-card" style={cardStyle}>
+          <div className="section-heading"><div><h2>{tx.cities}</h2></div></div>
+          {cities.length ? cities.map(([city, count]) => (
+            <div key={city} style={{ ...line, display: "flex", justifyContent: "space-between", gap: 12 }}><span>{city}</span><strong>{count} {tx.usersSuffix}</strong></div>
+          )) : <p style={muted}>{tx.noData}</p>}
+        </section>
+
+        <section className="table-card" style={cardStyle}>
+          <div className="section-heading"><div><h2>{tx.growth}</h2></div></div>
+          <div style={{ display: "grid", gridTemplateColumns: "1.2fr .7fr .7fr .7fr", gap: 8, padding: "10px 0", ...muted }}>
+            <span>{tx.change}</span><span>{tx.current}</span><span>{tx.previous}</span><span>{tx.change}</span>
+          </div>
+          {growthRows.map(item => (
+            <div key={item.label} style={{ ...line, display: "grid", gridTemplateColumns: "1.2fr .7fr .7fr .7fr", gap: 8, alignItems: "center" }}>
+              <strong style={{ fontSize: 13 }}>{item.label}</strong><span>{item.current}</span><span>{item.previous}</span><strong style={{ color: item.current >= item.previous ? "var(--green, #087f68)" : "#b45309" }}>{growthText(item.current, item.previous)}</strong>
+            </div>
+          ))}
+          <p style={{ ...muted, marginTop: 10 }}>* {language === "hi" ? "पिछले महीने कोई रिकॉर्ड नहीं था।" : language === "gu" ? "ગયા મહિને કોઈ રેકોર્ડ નહોતો." : "No records in the previous month."}</p>
+        </section>
+      </div>
+    </section>
+  );
+}
+
+
+
+function ServiceModeration({ services = [], onStatus, onReport }) {
+  const { language } = useLanguage();
+  const [activeTab, setActiveTab] = useState("listings");
+  const [searchText, setSearchText] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [selectedService, setSelectedService] = useState(null);
+  const [activity, setActivity] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("apanasphere_moderation_activity_v1") || "[]");
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("apanasphere_moderation_activity_v1", JSON.stringify(activity.slice(0, 100)));
+    } catch { /* storage may be unavailable */ }
+  }, [activity]);
+
+  const words = {
+    en: {
+      eyebrow: "ADMIN MODULE", heading: "Work moderation", intro: "Review, approve and manage marketplace service listings.",
+      total: "Total services", pending: "Pending review", approved: "Approved", rejected: "Rejected", hidden: "Hidden",
+      listings: "Service listings", reported: "Reported services", activity: "Activity log", search: "Search service, provider, category or city...",
+      all: "All services", allPending: "Pending review", allApproved: "Approved", allRejected: "Rejected", allHidden: "Hidden",
+      service: "Service", provider: "Provider", city: "City", price: "Price", status: "Status", actions: "Actions",
+      view: "View details", hide: "Hide listing", show: "Show listing", approve: "Approve", reject: "Reject", markReported: "Mark as reported", clearReport: "Clear report",
+      noServices: "No services match your search.", noReported: "No reported services.", noActivity: "No moderation activity yet.",
+      details: "Service details", description: "Description", category: "Category", date: "Created", close: "Close", reportedLabel: "Reported",
+      active: "Active", hiddenLabel: "Hidden", pendingLabel: "Pending", rejectedLabel: "Rejected", confirmHide: "Hide this service listing?"
+    },
+    hi: {
+      eyebrow: "एडमिन मॉड्यूल", heading: "वर्क मॉडरेशन", intro: "मार्केटप्लेस की सेवाओं की समीक्षा और प्रबंधन करें।",
+      total: "कुल सेवाएँ", pending: "समीक्षा बाकी", approved: "स्वीकृत", rejected: "अस्वीकृत", hidden: "छिपी हुई",
+      listings: "सर्विस लिस्टिंग", reported: "रिपोर्ट की गई सेवाएँ", activity: "एक्टिविटी लॉग", search: "सेवा, प्रदाता, श्रेणी या शहर खोजें...",
+      all: "सभी सेवाएँ", allPending: "समीक्षा बाकी", allApproved: "स्वीकृत", allRejected: "अस्वीकृत", allHidden: "छिपी हुई",
+      service: "सेवा", provider: "प्रदाता", city: "शहर", price: "कीमत", status: "स्थिति", actions: "एक्शन",
+      view: "विवरण देखें", hide: "लिस्टिंग छिपाएँ", show: "लिस्टिंग दिखाएँ", approve: "स्वीकृत करें", reject: "अस्वीकृत करें", markReported: "रिपोर्ट चिह्नित करें", clearReport: "रिपोर्ट हटाएँ",
+      noServices: "आपकी खोज से कोई सेवा नहीं मिली।", noReported: "कोई रिपोर्ट की गई सेवा नहीं है।", noActivity: "अभी कोई मॉडरेशन गतिविधि नहीं है।",
+      details: "सेवा का विवरण", description: "विवरण", category: "श्रेणी", date: "बनाई गई", close: "बंद करें", reportedLabel: "रिपोर्ट की गई",
+      active: "सक्रिय", hiddenLabel: "छिपी हुई", pendingLabel: "लंबित", rejectedLabel: "अस्वीकृत", confirmHide: "क्या आप यह सेवा छिपाना चाहते हैं?"
+    },
+    gu: {
+      eyebrow: "એડમિન મોડ્યુલ", heading: "વર્ક મૉડરેશન", intro: "માર્કેટપ્લેસની સેવાઓની સમીક્ષા અને વ્યવસ્થાપન કરો.",
+      total: "કુલ સેવાઓ", pending: "સમીક્ષા બાકી", approved: "મંજૂર", rejected: "નકારેલ", hidden: "છુપાવેલ",
+      listings: "સર્વિસ લિસ્ટિંગ", reported: "રિપોર્ટ કરેલી સેવાઓ", activity: "એક્ટિવિટી લૉગ", search: "સેવા, પ્રોવાઇડર, કેટેગરી અથવા શહેર શોધો...",
+      all: "બધી સેવાઓ", allPending: "સમીક્ષા બાકી", allApproved: "મંજૂર", allRejected: "નકારેલ", allHidden: "છુપાવેલ",
+      service: "સેવા", provider: "પ્રોવાઇડર", city: "શહેર", price: "કિંમત", status: "સ્થિતિ", actions: "એક્શન",
+      view: "વિગતો જુઓ", hide: "લિસ્ટિંગ છુપાવો", show: "લિસ્ટિંગ બતાવો", approve: "મંજૂર કરો", reject: "નકારો", markReported: "રિપોર્ટ ચિહ્નિત કરો", clearReport: "રિપોર્ટ દૂર કરો",
+      noServices: "તમારી શોધ મુજબ કોઈ સેવા મળી નથી.", noReported: "કોઈ રિપોર્ટ કરેલી સેવા નથી.", noActivity: "હજુ કોઈ મૉડરેશન પ્રવૃત્તિ નથી.",
+      details: "સેવાની વિગતો", description: "વર્ણન", category: "કેટેગરી", date: "બનાવ્યાની તારીખ", close: "બંધ કરો", reportedLabel: "રિપોર્ટ કરેલ",
+      active: "સક્રિય", hiddenLabel: "છુપાવેલ", pendingLabel: "બાકી", rejectedLabel: "નકારેલ", confirmHide: "શું તમે આ સેવા છુપાવવા માંગો છો?"
+    }
+  };
+  const tx = words[language] || words.en;
+  const isReported = item => Boolean(item.reported || item.isReported || (Array.isArray(item.reports) && item.reports.length));
+  const getStatus = item => String(item.status || "active").toLowerCase();
+  const counts = {
+    total: services.length,
+    pending: services.filter(item => ["pending", "pending review", "requested"].includes(getStatus(item))).length,
+    approved: services.filter(item => ["active", "approved"].includes(getStatus(item))).length,
+    rejected: services.filter(item => getStatus(item) === "rejected").length,
+    hidden: services.filter(item => getStatus(item) === "hidden").length
+  };
+  const filteredServices = services.filter(item => {
+    const text = `${item.title || ""} ${item.provider || ""} ${item.category || ""} ${item.city || ""}`.toLowerCase();
+    const matchesSearch = text.includes(searchText.toLowerCase());
+    const status = getStatus(item);
+    const matchesStatus = statusFilter === "all" ||
+      (statusFilter === "approved" && ["active", "approved"].includes(status)) ||
+      (statusFilter === "pending" && ["pending", "pending review", "requested"].includes(status)) ||
+      status === statusFilter;
+    return matchesSearch && matchesStatus && (activeTab !== "reported" || isReported(item));
+  });
+
+  function addActivity(message, service) {
+    setActivity(prev => [{
+      id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      message,
+      service: service?.title || "Service listing",
+      provider: service?.provider || "—",
+      createdAt: new Date().toISOString()
+    }, ...prev].slice(0, 100));
+  }
+  function changeStatus(item, status) {
+    if (status === "hidden" && !window.confirm(tx.confirmHide)) return;
+    onStatus?.(item.id, status);
+    const label = status === "hidden" ? tx.hide : status === "active" ? tx.show : status === "approved" ? tx.approve : status === "rejected" ? tx.reject : status;
+    addActivity(`${label}: ${item.title || "Service"}`, item);
+    if (selectedService?.id === item.id) setSelectedService({ ...item, status });
+  }
+  function toggleReport(item) {
+    const next = !isReported(item);
+    onReport?.(item.id, next);
+    addActivity(`${next ? tx.markReported : tx.clearReport}: ${item.title || "Service"}`, item);
+    setSelectedService({ ...item, reported: next });
+  }
+  const statCards = [
+    [tx.total, counts.total], [tx.pending, counts.pending], [tx.approved, counts.approved], [tx.rejected, counts.rejected], [tx.hidden, counts.hidden]
+  ];
+  const filterOptions = [
+    ["all", tx.all, counts.total], ["pending", tx.allPending, counts.pending], ["approved", tx.allApproved, counts.approved], ["rejected", tx.allRejected, counts.rejected], ["hidden", tx.allHidden, counts.hidden]
+  ];
+  const pillStyle = (active) => ({ border: `1px solid ${active ? "var(--green, #087f68)" : "var(--border, #e5ece9)"}`, background: active ? "var(--soft-green, #e9f5f0)" : "var(--surface, #fff)", color: active ? "var(--green, #087f68)" : "var(--muted, #758780)", borderRadius: 999, padding: "9px 15px", fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" });
+  const buttonStyle = { border: "1px solid var(--border, #e5ece9)", background: "var(--surface, #fff)", color: "var(--text, #263b35)", borderRadius: 9, padding: "8px 11px", fontWeight: 700, cursor: "pointer", fontSize: 12 };
+
+  return (
+    <div className="page-stack" style={{ gap: 22 }}>
+      <div className="section-heading">
+        <div><span className="eyebrow">{tx.eyebrow}</span><h2>{tx.heading}</h2><p>{tx.intro}</p></div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(165px, 1fr))", gap: 13 }}>
+        {statCards.map(([label, value]) => (
+          <div key={label} className="table-card" style={{ padding: "17px 18px", minHeight: 94 }}>
+            <div style={{ color: "var(--muted, #758780)", fontSize: 13, fontWeight: 700 }}>{label}</div>
+            <div style={{ fontSize: 28, fontWeight: 800, color: "var(--text, #263b35)", marginTop: 8 }}>{value}</div>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", gap: 9, flexWrap: "wrap" }}>
+        <button type="button" style={pillStyle(activeTab === "listings")} onClick={() => setActiveTab("listings")}>{tx.listings}</button>
+        <button type="button" style={pillStyle(activeTab === "reported")} onClick={() => { setActiveTab("reported"); setStatusFilter("all"); }}>{tx.reported} ({services.filter(isReported).length})</button>
+        <button type="button" style={pillStyle(activeTab === "activity")} onClick={() => setActiveTab("activity")}>{tx.activity} ({activity.length})</button>
+      </div>
+
+      {activeTab === "activity" ? (
+        <div className="table-card" style={{ padding: 20 }}>
+          {activity.length ? activity.map(item => (
+            <div key={item.id} style={{ display: "flex", justifyContent: "space-between", gap: 16, padding: "14px 0", borderBottom: "1px solid var(--border, #e7ece9)", flexWrap: "wrap" }}>
+              <div><strong>{item.message}</strong><div style={{ color: "var(--muted, #758780)", fontSize: 12, marginTop: 5 }}>{item.service} · {item.provider}</div></div>
+              <small style={{ color: "var(--muted, #758780)" }}>{new Date(item.createdAt).toLocaleString(language === "hi" ? "hi-IN" : language === "gu" ? "gu-IN" : "en-IN")}</small>
+            </div>
+          )) : <div className="empty-state"><Activity size={26}/><p>{tx.noActivity}</p></div>}
+          {activity.length > 0 && <div style={{ display: "flex", justifyContent: "flex-end", paddingTop: 14 }}><button type="button" style={buttonStyle} onClick={() => setActivity([])}>Clear activity log</button></div>}
+        </div>
+      ) : (
+        <>
+          <div style={{ display: "flex", gap: 12, alignItems: "center", justifyContent: "space-between", flexWrap: "wrap" }}>
+            <input value={searchText} onChange={event => setSearchText(event.target.value)} placeholder={tx.search} style={{ flex: "1 1 320px", minWidth: 220, maxWidth: 500, padding: "14px 16px", border: "1px solid var(--border, #e5ece9)", borderRadius: 12, background: "var(--surface, #fff)", color: "var(--text, #263b35)", font: "inherit" }} />
+            {activeTab === "listings" && <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{filterOptions.map(([key, label, count]) => <button type="button" key={key} style={pillStyle(statusFilter === key)} onClick={() => setStatusFilter(key)}>{label} ({count})</button>)}</div>}
+          </div>
+
+          <div className="table-card" style={{ overflow: "hidden" }}>
+            <div style={{ overflowX: "auto" }}>
+              <div style={{ minWidth: 850 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1.15fr .8fr .7fr .8fr 1.3fr", gap: 14, padding: "15px 18px", background: "var(--surface-soft, #f7faf8)", color: "var(--muted, #758780)", fontSize: 11, fontWeight: 800, textTransform: "uppercase", letterSpacing: ".06em" }}>
+                  <span>{tx.service}</span><span>{tx.provider}</span><span>{tx.city}</span><span>{tx.price}</span><span>{tx.status}</span><span>{tx.actions}</span>
+                </div>
+                {filteredServices.map(item => {
+                  const status = getStatus(item);
+                  const statusLabel = status === "hidden" ? tx.hiddenLabel : status === "pending" || status === "pending review" || status === "requested" ? tx.pendingLabel : status === "rejected" ? tx.rejectedLabel : tx.approved;
+                  return <div key={item.id} style={{ display: "grid", gridTemplateColumns: "1.4fr 1.15fr .8fr .7fr .8fr 1.3fr", gap: 14, alignItems: "center", padding: "15px 18px", borderTop: "1px solid var(--border, #e7ece9)", fontSize: 13 }}>
+                    <div><strong>{item.title || "Untitled service"}</strong><div style={{ color: "var(--muted, #758780)", fontSize: 11, marginTop: 4 }}>{item.category || "—"}</div></div>
+                    <span>{item.provider || "—"}</span><span>{item.city || "—"}</span><span>{money(item.price)}</span>
+                    <span style={{ display: "inline-flex", width: "fit-content", padding: "6px 10px", borderRadius: 99, background: status === "hidden" || status === "rejected" ? "#fcebea" : status === "pending" ? "#fff4dc" : "#e7f5ef", color: status === "hidden" || status === "rejected" ? "#b54740" : status === "pending" ? "#986b16" : "#087f68", fontWeight: 800, fontSize: 11 }}>{statusLabel}</span>
+                    <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
+                      <button type="button" style={buttonStyle} onClick={() => setSelectedService(item)}>{tx.view}</button>
+                      <button type="button" style={buttonStyle} onClick={() => changeStatus(item, status === "hidden" ? "active" : "hidden")}>{status === "hidden" ? tx.show : tx.hide}</button>
+                    </div>
+                  </div>;
+                })}
+                {filteredServices.length === 0 && <div className="empty-state" style={{ padding: 34 }}><BriefcaseBusiness size={26}/><p>{activeTab === "reported" ? tx.noReported : tx.noServices}</p></div>}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
+      {selectedService && createPortal(
+        <div
+          role="presentation"
+          onMouseDown={event => event.target === event.currentTarget && setSelectedService(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 2147483000,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 18,
+            background: "rgba(16, 32, 27, 0.58)",
+            backdropFilter: "blur(5px)",
+            WebkitBackdropFilter: "blur(5px)",
+            overflowY: "auto"
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label={tx.details}
+            style={{
+              position: "relative",
+              zIndex: 2147483001,
+              display: "block",
+              visibility: "visible",
+              opacity: 1,
+              transform: "none",
+              width: "min(620px, calc(100vw - 36px))",
+              maxWidth: 620,
+              maxHeight: "calc(100vh - 36px)",
+              overflowY: "auto",
+              margin: "auto",
+              borderRadius: 18,
+              background: "var(--surface, #ffffff)",
+              color: "var(--text, #263b35)",
+              border: "1px solid var(--border, #e5ece9)",
+              boxShadow: "0 24px 80px rgba(0,0,0,.28)"
+            }}
+          >
+            <div style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 16,
+              padding: "19px 22px",
+              borderBottom: "1px solid var(--border, #e5ece9)",
+              background: "var(--surface, #ffffff)",
+              position: "sticky",
+              top: 0,
+              zIndex: 1
+            }}>
+              <h2 style={{ margin: 0, fontSize: 20 }}>{tx.details}</h2>
+              <button
+                type="button"
+                onClick={() => setSelectedService(null)}
+                aria-label={tx.close}
+                style={{
+                  border: "1px solid var(--border, #e5ece9)",
+                  background: "var(--surface, #ffffff)",
+                  color: "var(--text, #263b35)",
+                  borderRadius: 10,
+                  width: 38,
+                  height: 38,
+                  cursor: "pointer",
+                  fontSize: 22,
+                  lineHeight: 1
+                }}
+              >×</button>
+            </div>
+
+            <div style={{ padding: 22, display: "grid", gap: 17 }}>
+              <div>
+                <h3 style={{ margin: "0 0 5px", fontSize: 19 }}>{selectedService.title || "Untitled service"}</h3>
+                <span style={{ color: "var(--muted, #758780)" }}>{selectedService.category || "—"}</span>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 16 }}>
+                <div><small style={{ color: "var(--muted, #758780)" }}>{tx.provider}</small><div><strong>{selectedService.provider || "—"}</strong></div></div>
+                <div><small style={{ color: "var(--muted, #758780)" }}>{tx.city}</small><div><strong>{selectedService.city || "—"}</strong></div></div>
+                <div><small style={{ color: "var(--muted, #758780)" }}>{tx.price}</small><div><strong>{money(selectedService.price)}</strong></div></div>
+                <div><small style={{ color: "var(--muted, #758780)" }}>{tx.status}</small><div><strong>{getStatus(selectedService)}</strong></div></div>
+              </div>
+
+              <div>
+                <small style={{ color: "var(--muted, #758780)" }}>{tx.description}</small>
+                <p style={{ margin: "5px 0 0", lineHeight: 1.65 }}>{selectedService.description || "—"}</p>
+              </div>
+
+              {selectedService.createdAt && (
+                <div>
+                  <small style={{ color: "var(--muted, #758780)" }}>{tx.date}</small>
+                  <div>{new Date(selectedService.createdAt).toLocaleDateString("en-IN")}</div>
+                </div>
+              )}
+
+              <div style={{ display: "flex", gap: 9, flexWrap: "wrap", paddingTop: 8 }}>
+                <button type="button" className="subtle-button" onClick={() => toggleReport(selectedService)}>
+                  {isReported(selectedService) ? tx.clearReport : tx.markReported}
+                </button>
+                <button type="button" className="primary-button" onClick={() => changeStatus(selectedService, getStatus(selectedService) === "hidden" ? "active" : "hidden")}>
+                  {getStatus(selectedService) === "hidden" ? tx.show : tx.hide}
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>,
+        document.body
+      )}
+    </div>
+  );
+}
+
+
+function PostModeration({ posts, onRemove, onRestore }) {
+  const { language } = useLanguage();
+  const [searchText, setSearchText] = useState("");
+
+  const words = {
+    en: {
+      title: "Community Post Moderation",
+      intro: "Review community posts and manage inappropriate content.",
+      search: "Search posts by author or content...",
+      author: "Author",
+      content: "Post content",
+      date: "Published",
+      action: "Action",
+      remove: "Remove post",
+      restore: "Restore post",
+      empty: "No posts found.",
+      confirm: "Are you sure you want to remove this post?"
+    },
+    hi: {
+      title: "कम्युनिटी पोस्ट मॉडरेशन",
+      intro: "कम्युनिटी पोस्ट देखें और अनुचित पोस्ट को मैनेज करें।",
+      search: "लेखक या पोस्ट से खोजें...",
+      author: "लेखक",
+      content: "पोस्ट",
+      date: "तारीख",
+      action: "एक्शन",
+      remove: "पोस्ट हटाएँ",
+      restore: "पोस्ट वापस लाएँ",
+      empty: "कोई पोस्ट नहीं मिली।",
+      confirm: "क्या आप इस पोस्ट को हटाना चाहते हैं?"
+    },
+    gu: {
+      title: "કમ્યુનિટી પોસ્ટ મૉડરેશન",
+      intro: "કમ્યુનિટી પોસ્ટ તપાસો અને અયોગ્ય પોસ્ટ મેનેજ કરો.",
+      search: "લેખક અથવા પોસ્ટથી શોધો...",
+      author: "લેખક",
+      content: "પોસ્ટ",
+      date: "તારીખ",
       action: "એક્શન",
-      hide: "લિસ્ટિંગ છુપાવો",
-      restore: "ફરી બતાવો",
-      active: "સક્રિય",
-      hidden: "છુપાવેલ"
+      remove: "પોસ્ટ દૂર કરો",
+      restore: "પોસ્ટ પાછી લાવો",
+      empty: "કોઈ પોસ્ટ મળી નથી.",
+      confirm: "શું તમે આ પોસ્ટ દૂર કરવા માંગો છો?"
     }
   };
 
-  const tx = translations[language] || translations.en;
+  const tx = words[language] || words.en;
+
+  const filteredPosts = posts.filter(post =>
+    `${post.author || ""} ${post.text || ""}`
+      .toLowerCase()
+      .includes(searchText.toLowerCase())
+  );
 
   return (
     <div className="page-stack">
-
       <div className="section-heading">
         <div>
-          <span className="eyebrow">{tx.eyebrow}</span>
-          <h2>{tx.heading}</h2>
+          <span className="eyebrow">ADMIN MODULE</span>
+          <h2>{tx.title}</h2>
           <p>{tx.intro}</p>
         </div>
       </div>
 
-      <div className="table-card">
+      <input
+        type="search"
+        className="admin-search-input"
+        value={searchText}
+        onChange={event => setSearchText(event.target.value)}
+        placeholder={tx.search}
+      />
 
-        <div className="table-head service-table-head">
-          <strong>{tx.service}</strong>
-          <strong>{tx.provider}</strong>
-          <strong>{tx.price}</strong>
-          <strong>{tx.status}</strong>
+      <div className="table-card">
+        <div className="table-head admin-post-head">
+          <strong>{tx.author}</strong>
+          <strong>{tx.content}</strong>
+          <strong>{tx.date}</strong>
           <strong>{tx.action}</strong>
         </div>
 
-        {services.map(item => (
-          <div
-            className="table-row service-table-row"
-            key={item.id}
-          >
+        {filteredPosts.map(post => (
+          <div className="table-row admin-post-row" key={post.id}>
+            <strong>{post.author || "Member"}</strong>
 
-            <strong>{item.title}</strong>
-
-            <span>{item.provider}</span>
-
-            <span>{money(item.price)}</span>
-
-            <span className="status-pill">
-              {item.status === "active" ? tx.active : tx.hidden}
+            <span className="admin-post-content">
+              {post.text || (post.image ? "Image post" : "Post")}
             </span>
 
-            <button
-              className="subtle-button"
-              onClick={() =>
-                onStatus(
-                  item.id,
-                  item.status === "active" ? "hidden" : "active"
-                )
-              }
-            >
-              {item.status === "active" ? tx.hide : tx.restore}
-            </button>
+            <span>
+              {post.createdAt
+                ? new Date(post.createdAt).toLocaleDateString("en-IN")
+                : "—"}
+            </span>
 
+            {post.moderationRemoved ? (
+              <button
+                type="button"
+                className="subtle-button"
+                onClick={() => onRestore(post.id)}
+              >
+                {tx.restore}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="subtle-button"
+                onClick={() => {
+                  if (window.confirm(tx.confirm)) {
+                    onRemove(post.id);
+                  }
+                }}
+              >
+                {tx.remove}
+              </button>
+            )}
           </div>
         ))}
 
+        {filteredPosts.length === 0 && (
+          <div className="empty-state">
+            <FileText size={25} />
+            <p>{tx.empty}</p>
+          </div>
+        )}
       </div>
     </div>
   );
