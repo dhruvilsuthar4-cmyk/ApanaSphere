@@ -156,6 +156,17 @@ img { display: block; max-width: 100%; }
 .service-card-body h3 { margin: 5px 0 6px; font: 800 14px Manrope,sans-serif; }
 .service-card-body > p { min-height: 35px; margin: 0; color: var(--muted); font-size: 9px; line-height: 1.6; }
 .service-provider { display: flex; align-items: center; gap: 8px; padding: 12px 0; margin-top: 9px; border-top: 1px solid var(--border); }
+
+.service-provider img,
+.service-provider .avatar {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  border-radius: 50% !important;
+  object-fit: cover;
+  overflow: hidden;
+}
+
 .service-provider > span:nth-child(2) { display: grid; gap: 3px; flex: 1; color: #53665d; font-size: 9px; font-weight: 700; }
 .service-provider small { display: flex; align-items: center; gap: 3px; color: var(--muted); font-size: 8px; font-weight: 400; }
 .rating { display: flex; align-items: center; gap: 4px; color: #d59a36; font-size: 10px; }
@@ -3244,6 +3255,7 @@ body,
     flex: 1;
   }
 }
+  
 :root[data-theme="dark"] .auth-page .auth-story .auth-feature-row span {
   color: #075c4c !important;
   background: #f1fff8 !important;
@@ -3656,14 +3668,6 @@ input::placeholder, textarea::placeholder {
   color: #edf5f1 !important;
   border-color: #30443b !important;
 }
-
-
-
-/* ==========================================================
-   APANASPHERE MESSAGES — INSTAGRAM-INSPIRED CHAT EXPERIENCE
-   Frontend preview: conversations are stored per signed-in user
-   in this browser until the Django messaging API is connected.
-========================================================== */
 .messages-page {
   width: min(1160px, 100%);
   height: min(760px, calc(100vh - 150px));
@@ -4569,5 +4573,534 @@ img, video, canvas, iframe {
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
+
+.listing-row .service-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+
+  width: 10px !important;
+  min-width: 65px !important;
+  height: 23px !important;
+
+  padding: 0 !important;
+  margin: 0;
+
+  border: 1px solid #087f68;
+  border-radius: 10px;
+
+  background: #e9f5f0;
+  color: #087f68;
+
+  font-family: inherit;
+  font-size: 9px !important;
+  font-weight: 700;
+  line-height: 1;
+
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+
+.notification-delete-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 68px;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid #f5d0cc;
+  border-radius: 9px;
+  background: #fff5f4;
+  color: #d34b4b;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.notification-delete-button:hover {
+  background: #d94f4f;
+  border-color: #d94f4f;
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+/* Create post: multi-photo upload previews and gallery */
+.post-multi-image-preview {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(105px, 1fr));
+  gap: 10px;
+  margin: 12px 0 4px;
+}
+.post-multi-image-item {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  border: 1px solid var(--border, #dce9e3);
+  border-radius: 12px;
+  background: #f3f7f5;
+}
+.post-multi-image-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.post-multi-image-item button {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 27px;
+  height: 27px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  color: #d34b4b;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0,0,0,.14);
+}
+.post-photo-count {
+  grid-column: 1 / -1;
+  color: var(--muted, #71847c);
+  font-size: 12px;
+}
+.community-post-photos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 12px;
+  overflow: hidden;
+  border-radius: 12px;
+}
+.community-post-photos .post-photo,
+.community-post-photos .profile-post-media {
+  width: 100%;
+  height: 100%;
+  max-height: 420px;
+  min-height: 150px;
+  object-fit: cover;
+  display: block;
+  border-radius: 8px;
+}
+.community-post-photos:has(> img:only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 560px) {
+  .post-multi-image-preview { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .community-post-photos { gap: 4px; }
+}
+
+
+/* Instagram-style multi-photo carousel for Community posts */
+.community-post-photos {
+  display: block;
+  margin-top: 12px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #f0f4f2;
+}
+.post-carousel {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  background: #101714;
+  touch-action: pan-y;
+}
+.post-carousel-image-button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.post-carousel-image {
+  display: block;
+  width: 100%;
+  height: clamp(260px, 55vw, 560px);
+  max-height: 560px;
+  object-fit: contain;
+  background: #101714;
+}
+.post-carousel-counter {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 5px 10px;
+  border-radius: 20px;
+  color: #fff;
+  background: rgba(20, 28, 25, .72);
+  font-size: 12px;
+  font-weight: 700;
+}
+.post-carousel-arrow {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0 0 4px;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 50%;
+  color: #263a33;
+  background: rgba(255,255,255,.9);
+  box-shadow: 0 2px 10px rgba(0,0,0,.16);
+  font-size: 30px;
+  line-height: 1;
+  cursor: pointer;
+}
+.post-carousel-prev { left: 12px; }
+.post-carousel-next { right: 12px; }
+.post-carousel-dots {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  left: 10px;
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+  pointer-events: none;
+}
+.post-carousel-dot {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255,255,255,.55);
+  box-shadow: 0 1px 3px rgba(0,0,0,.25);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.post-carousel-dot.active {
+  width: 18px;
+  border-radius: 8px;
+  background: #fff;
+}
+.post-carousel-lightbox {
+  position: fixed;
+  z-index: 99999;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 55px 64px;
+  background: rgba(5, 10, 8, .94);
+}
+.post-carousel-lightbox > img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.post-carousel-lightbox-close {
+  position: absolute;
+  top: 18px;
+  right: 22px;
+  width: 42px;
+  height: 42px;
+  border: 1px solid rgba(255,255,255,.35);
+  border-radius: 50%;
+  color: #fff;
+  background: rgba(255,255,255,.12);
+  font-size: 28px;
+  cursor: pointer;
+}
+.post-carousel-lightbox-arrow {
+  position: absolute;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  transform: translateY(-50%);
+  border: 0;
+  border-radius: 50%;
+  color: #263a33;
+  background: #fff;
+  font-size: 34px;
+  cursor: pointer;
+}
+.post-carousel-lightbox-arrow.prev { left: 16px; }
+.post-carousel-lightbox-arrow.next { right: 16px; }
+.post-carousel-lightbox-counter {
+  position: absolute;
+  bottom: 18px;
+  color: #fff;
+  font-size: 13px;
+}
+@media (max-width: 560px) {
+  .post-carousel-image { height: min(112vw, 480px); }
+  .post-carousel-lightbox { padding: 55px 12px; }
+  .post-carousel-lightbox-arrow.prev { left: 6px; }
+  .post-carousel-lightbox-arrow.next { right: 6px; }
+}
+
+
+/* FIX: Keep the post options menu above the carousel/media */
+.post-card {
+  position: relative !important;
+  overflow: visible !important;
+}
+
+.post-card .post-author {
+  position: relative !important;
+  z-index: 30 !important;
+  isolation: auto !important;
+}
+
+.post-card .post-author-actions,
+.post-card .post-menu-wrapper {
+  position: relative !important;
+  z-index: 40 !important;
+}
+
+.post-card .post-dropdown {
+  position: absolute !important;
+  top: calc(100% + 8px) !important;
+  right: 0 !important;
+  z-index: 99999 !important;
+  width: 220px !important;
+  min-height: 0 !important;
+  height: auto !important;
+  padding: 7px !important;
+  background: #ffffff !important;
+  border: 1px solid #e5ece8 !important;
+  border-radius: 12px !important;
+  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.18) !important;
+}
+
+.post-card .post-dropdown button {
+  min-height: 42px !important;
+  height: auto !important;
+  padding: 10px 12px !important;
+  justify-content: flex-start !important;
+  font-size: 13px !important;
+  line-height: 1.35 !important;
+}
+
+.post-card .community-post-photos,
+.post-card .post-carousel {
+  position: relative !important;
+  z-index: 1 !important;
+}
+
+/* FIX: Remove black letterbox gaps around carousel photos */
+.post-card .community-post-photos {
+  margin-top: 12px !important;
+  overflow: hidden !important;
+  background: transparent !important;
+}
+
+.post-card .post-carousel {
+  background: transparent !important;
+}
+
+.post-card .post-carousel-image-button {
+  width: 100% !important;
+  height: auto !important;
+  line-height: 0 !important;
+  background: transparent !important;
+}
+
+.post-card .post-carousel-image {
+  display: block !important;
+  width: 100% !important;
+  height: clamp(260px, 55vw, 560px) !important;
+  max-height: 650px !important;
+  object-fit: cover !important;
+  background: transparent !important;
+}
+
+@media (max-width: 560px) {
+  .post-card .post-carousel-image {
+    height: auto !important;
+    max-height: 560px !important;
   }
 }
+
+
+/* ApanaSphere Community refinements: aligned menu + swipe-only carousel */
+.post-card .post-author {
+  position: relative !important;
+  min-height: 42px;
+  padding-right: 46px !important;
+}
+.post-card .post-author-actions {
+  position: absolute !important;
+  top: 0 !important;
+  right: 0 !important;
+  z-index: 1000 !important;
+  margin: 0 !important;
+}
+.post-card .post-menu-wrapper {
+  position: relative !important;
+  top: auto !important;
+  right: auto !important;
+  transform: none !important;
+  z-index: 1001 !important;
+  margin: 0 !important;
+}
+.post-card .post-dropdown {
+  top: calc(100% + 8px) !important;
+  right: 0 !important;
+  z-index: 10020 !important;
+}
+.post-card .community-post-photos,
+.post-card .post-carousel {
+  position: relative !important;
+  z-index: 1 !important;
+}
+.post-carousel {
+  width: 100%;
+  overflow: hidden;
+  border-radius: 12px;
+  background: transparent !important;
+}
+.post-carousel-track {
+  display: flex;
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  touch-action: pan-x pan-y;
+}
+.post-carousel-track::-webkit-scrollbar { display: none; }
+.post-carousel-slide {
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+}
+.post-carousel-image {
+  display: block !important;
+  width: 100% !important;
+  height: clamp(260px, 55vw, 560px) !important;
+  max-height: 650px !important;
+  object-fit: cover !important;
+  background: transparent !important;
+  cursor: default !important;
+  user-select: none;
+}
+.post-carousel-counter { z-index: 3; }
+.post-carousel-dots { z-index: 3; pointer-events: none; }
+.post-carousel-dot { pointer-events: none; }
+.post-carousel-arrow,
+.post-carousel-lightbox,
+.post-carousel-lightbox-arrow,
+.post-carousel-lightbox-close { display: none !important; }
+@media (max-width: 560px) {
+  .post-card .post-author { padding-right: 42px !important; }
+  .post-carousel-image { height: min(112vw, 560px) !important; max-height: 560px !important; }
+}
+
+
+/* Per-photo position adjustment in Create Post and Edit Post */
+.post-image-edit-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.post-image-position-controls {
+  display: grid;
+  gap: 5px;
+  padding: 7px 8px;
+  border: 1px solid var(--border, #dce9e3);
+  border-radius: 9px;
+  background: var(--surface, #fff);
+}
+.post-image-position-controls label {
+  display: grid;
+  grid-template-columns: 66px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  color: var(--muted, #71847c);
+  font-size: 10px;
+  font-weight: 600;
+}
+.post-image-position-controls input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  accent-color: var(--green, #087f68);
+  cursor: pointer;
+}
+
+/* Drag-to-reposition individual post photos (no sliders) */
+.post-image-position-controls { display: none !important; }
+.post-image-draggable {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.post-image-draggable:active { cursor: grabbing; }
+.post-image-draggable img {
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.post-image-drag-hint {
+  position: absolute;
+  left: 7px;
+  bottom: 7px;
+  z-index: 2;
+  padding: 4px 7px;
+  border-radius: 20px;
+  background: rgba(20, 35, 30, .72);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  pointer-events: none;
+}
+.post-image-drag-instruction {
+  grid-column: 1 / -1;
+  margin: 0 0 2px;
+  color: var(--muted, #71847c);
+  font-size: 11px;
+}
+
+
+/* Drag photos to change their order in Create Post and Edit Post */
+.post-photo-reorder-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  min-height: 28px;
+  margin-bottom: 5px;
+  padding: 5px 8px;
+  border: 1px dashed var(--green, #087f68);
+  border-radius: 8px;
+  background: var(--surface-soft, #f1f8f5);
+  color: var(--green, #087f68);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: grab;
+  user-select: none;
+}
+.post-photo-reorder-handle:active { cursor: grabbing; }
+.post-image-edit-card { transition: opacity .15s ease, transform .15s ease; }
+.post-image-edit-card:has(.post-photo-reorder-handle:active) { opacity: .75; }
+
+
+/* Profile post three-dot menu for the signed-in User and Work owner */
+.profile-grid-item { position: relative; min-width: 0; }
+.profile-grid-item .profile-grid-tile { height: 100%; }
+.profile-grid-menu-wrap { position: absolute; top: 7px; right: 7px; z-index: 12; }
+.profile-grid-more { display: grid; place-items: center; width: 34px; height: 30px; padding: 0 0 7px; border: 1px solid rgba(255,255,255,.28); border-radius: 9px; background: rgba(0,0,0,.58); color: #fff; font-size: 25px; line-height: 1; font-weight: 800; cursor: pointer; backdrop-filter: blur(5px); }
+.profile-grid-more:hover, .profile-grid-more:focus-visible { background: rgba(0,0,0,.82); outline: 2px solid rgba(255,255,255,.8); }
+.profile-grid-dropdown { position: absolute; top: 36px; right: 0; z-index: 30; min-width: 190px; box-shadow: 0 12px 32px rgba(0,0,0,.22); }
+.profile-grid-dropdown button { white-space: nowrap; }

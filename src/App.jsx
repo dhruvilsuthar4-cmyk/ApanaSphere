@@ -215,9 +215,13 @@ const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [showPost, setShowPost] = useState(false);
   const [showService, setShowService] = useState(false);
   const [postText, setPostText] = useState("");
-  const [postImage, setPostImage] = useState("");
+  const [postImages, setPostImages] = useState([]);
+  const [postImagePositions, setPostImagePositions] = useState([]);
+  const imagePositionDragRef = useRef(null);
+  const photoOrderDragRef = useRef(null);
   const [openComments, setOpenComments] = useState({});
   const [commentDrafts, setCommentDrafts] = useState({});
+
   const [serviceForm, setServiceForm] = useState({ title: "", category: "Home services", price: "", city: "", description: "" });
 const [authForm, setAuthForm] = useState({
   name: "",
@@ -229,9 +233,24 @@ const [authForm, setAuthForm] = useState({
   city: ""
 });  const [bookingService, setBookingService] = useState(null);
 
+  const [serviceForm, setServiceForm] = useState({ title: "", category: "Home services", price: "", city: "", description: "", images: [] });
+  const [editingServiceId, setEditingServiceId] = useState(null);
+  const [serviceCropIndex, setServiceCropIndex] = useState(null);
+  const [serviceCropZoom, setServiceCropZoom] = useState(1);
+  const [serviceCropX, setServiceCropX] = useState(0);
+  const [serviceCropY, setServiceCropY] = useState(0);
+  const serviceCropDragRef = useRef(null);
+  const servicePhotoOrderDragRef = useRef(null);
+  const [authForm, setAuthForm] = useState({ name: "", email: "", password: "", role: "user", city: "" });
+  const [bookingService, setBookingService] = useState(null);
+  const [bookingAddressForm, setBookingAddressForm] = useState({ address: "", landmark: "", phone: "", latitude: null, longitude: null });
+  const [bookingLocationStatus, setBookingLocationStatus] = useState("");
+
 const [editingPost, setEditingPost] = useState(null);
 const [editPostText, setEditPostText] = useState("");
 const [editPostImage, setEditPostImage] = useState("");
+const [editPostImages, setEditPostImages] = useState([]);
+const [editPostImagePositions, setEditPostImagePositions] = useState([]);
 const [openPostMenu, setOpenPostMenu] = useState(null);
 
 
@@ -253,6 +272,30 @@ const [openPostMenu, setOpenPostMenu] = useState(null);
   });
 }, []);
   useEffect(() => writeStore(STORAGE.bookings, bookings), [bookings]);
+
+  // Keep booking status in sync when the same account is open in another
+  // tab/window of this browser (for example, customer and service provider).
+  useEffect(() => {
+    const syncBookings = event => {
+      if (event && event.key !== STORAGE.bookings) return;
+
+      try {
+        setBookings(readStore(STORAGE.bookings, []));
+      } catch {
+        // Ignore invalid local booking data.
+      }
+    };
+
+    const handleFocus = () => syncBookings();
+
+    window.addEventListener("storage", syncBookings);
+    window.addEventListener("focus", handleFocus);
+
+    return () => {
+      window.removeEventListener("storage", syncBookings);
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, []);
   useEffect(() => {
   writeStore("apanasphere_notifications_v1", notifications);
 }, [notifications]);useEffect(() => {
@@ -453,6 +496,45 @@ function addNotification(
   });
 }
 
+<<<<<<< Updated upstream
+=======
+function publishPost(event) {
+  event.preventDefault();
+  if (!postText.trim() && !postImages.length) return;
+
+  setPosts(prev => [{
+    id: crypto.randomUUID(),
+    authorId: currentUser.id,
+    author: currentUser.name,
+    role: isProvider ? "Worker" : "User",
+    city: currentUser.city,
+    text: postText.trim(),
+    image: postImages[0] || "",
+    images: postImages,
+    imagePositions: postImagePositions,
+    likes: 0,
+    liked: false,
+    comments: [],
+    hideLikes: false,
+    commentsDisabled: false,
+    archived: false,
+    createdAt: Date.now()
+  }, ...prev]);
+
+  setPostText("");
+  setPostImages([]);
+  setPostImagePositions([]);
+  setShowPost(false);
+  navigate("Community");
+
+  notify(tx(
+    "Your post is now visible in the community.",
+    "आपकी पोस्ट अब कम्युनिटी में दिखाई दे रही है।",
+    "તમારી પોસ્ટ હવે કમ્યુનિટીમાં દેખાઈ રહી છે."
+  ));
+}
+
+>>>>>>> Stashed changes
 function markNotificationRead(id) {
   setNotifications(prev =>
     prev.map(item =>
@@ -639,7 +721,7 @@ function deleteNotification(id) {
 function publishPost(event) {
   event.preventDefault();
 
-  if (!postText.trim() && !postImage) return;
+  if (!postText.trim() && !postImages.length) return;
 
   const newPost = {
     id: crypto.randomUUID(),
@@ -649,7 +731,9 @@ function publishPost(event) {
     role: isProvider ? "Worker" : "User",
     city: currentUser.city,
     text: postText.trim(),
-    image: postImage,
+    image: postImages[0] || "",
+    images: postImages,
+    imagePositions: postImagePositions,
     likes: 0,
     liked: false,
     comments: [],
@@ -666,7 +750,8 @@ function publishPost(event) {
   });
 
   setPostText("");
-  setPostImage("");
+  setPostImages([]);
+  setPostImagePositions([]);
   setShowPost(false);
 
   navigate("Community");
@@ -758,36 +843,151 @@ function publishPost(event) {
     );
   }
 }
-  function handlePostImage(event) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith("image/")) return notify("Please choose an image file.");
-    if (file.size > 3 * 1024 * 1024) return notify("Please choose an image smaller than 3 MB.");
-    const reader = new FileReader();
-    reader.onload = () => setPostImage(String(reader.result));
-    reader.readAsDataURL(file);
+  async function handlePostImage(event) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    if (!files.length) return;
+
+    const remaining = 20 - postImages.length;
+    if (remaining <= 0) return notify("You can upload up to 20 photos in one post.");
+    if (files.length > remaining) return notify(`You can add only ${remaining} more photo(s). Maximum 20 photos per post.`);
+    if (files.some(file => !file.type.startsWith("image/"))) return notify("Please select image files only.");
+    if (files.some(file => file.size > 3 * 1024 * 1024)) return notify("Each photo must be smaller than 3 MB.");
+
+    try {
+      const compressed = await Promise.all(files.map(file => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Image could not be read."));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("Invalid image file."));
+          img.onload = () => {
+            const maxSide = 1600;
+            const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL("image/jpeg", 0.76));
+          };
+          img.src = String(reader.result);
+        };
+        reader.readAsDataURL(file);
+      })));
+      setPostImages(prev => [...prev, ...compressed].slice(0, 20));
+      setPostImagePositions(prev => [...prev, ...compressed.map(() => ({ x: 50, y: 50 }))].slice(0, 20));
+    } catch {
+      notify("Some photos could not be added. Please try again.");
+    }
+  }
+
+  function removePostImage(index) {
+    setPostImages(prev => prev.filter((_, i) => i !== index));
+    setPostImagePositions(prev => prev.filter((_, i) => i !== index));
+  }
+
+  function startPhotoOrderDrag(event, mode, index) {
+    event.stopPropagation();
+    photoOrderDragRef.current = { mode, index };
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", String(index));
+    }
+  }
+
+  function reorderPostPhoto(mode, targetIndex) {
+    const drag = photoOrderDragRef.current;
+    if (!drag || drag.mode !== mode || drag.index === targetIndex) return;
+    const imageSetter = mode === "edit" ? setEditPostImages : setPostImages;
+    const positionSetter = mode === "edit" ? setEditPostImagePositions : setPostImagePositions;
+    imageSetter(previous => {
+      const next = [...previous];
+      const [moved] = next.splice(drag.index, 1);
+      next.splice(targetIndex, 0, moved);
+      return next;
+    });
+    positionSetter(previous => {
+      const next = [...previous];
+      const [moved] = next.splice(drag.index, 1);
+      next.splice(targetIndex, 0, moved || { x: 50, y: 50 });
+      return next;
+    });
+    if (mode === "edit") setEditPostImage(previous => previous);
+    photoOrderDragRef.current = null;
+  }
+
+  function updateImagePosition(mode, index, x, y) {
+    const setter = mode === "edit" ? setEditPostImagePositions : setPostImagePositions;
+    setter(prev => {
+      const next = [...prev];
+      next[index] = { x: Math.max(0, Math.min(100, x)), y: Math.max(0, Math.min(100, y)) };
+      return next;
+    });
+  }
+
+  function startImagePositionDrag(event, mode, index) {
+    if (event.button !== undefined && event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const position = (mode === "edit" ? editPostImagePositions : postImagePositions)[index] || { x: 50, y: 50 };
+    imagePositionDragRef.current = {
+      mode, index, startX: event.clientX, startY: event.clientY,
+      startPositionX: position.x ?? 50, startPositionY: position.y ?? 50,
+      width: event.currentTarget.getBoundingClientRect().width,
+      height: event.currentTarget.getBoundingClientRect().height
+    };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  }
+
+  function moveImagePositionDrag(event) {
+    const drag = imagePositionDragRef.current;
+    if (!drag) return;
+    const x = drag.startPositionX - ((event.clientX - drag.startX) / Math.max(1, drag.width)) * 100;
+    const y = drag.startPositionY - ((event.clientY - drag.startY) / Math.max(1, drag.height)) * 100;
+    updateImagePosition(drag.mode, drag.index, x, y);
+  }
+
+  function stopImagePositionDrag() {
+    imagePositionDragRef.current = null;
   }
 function startEditPost(post) {
+  const existingImages = (Array.isArray(post.images) && post.images.length)
+    ? post.images
+    : (post.image ? [post.image] : []);
   setEditingPost(post);
   setEditPostText(post.text || "");
-  setEditPostImage(post.image || "");
+  setEditPostImages(existingImages.slice(0, 20));
+  setEditPostImagePositions(existingImages.slice(0, 20).map((_, index) => post.imagePositions?.[index] || { x: 50, y: 50 }));
+  setEditPostImage(existingImages[0] || "");
   setOpenPostMenu(null);
+}
+
+function removeEditPostImage(index) {
+  setEditPostImages(prev => {
+    const next = prev.filter((_, i) => i !== index);
+    setEditPostImage(next[0] || "");
+    return next;
+  });
+  setEditPostImagePositions(prev => prev.filter((_, i) => i !== index));
 }
 
 function saveEditedPost(event) {
   event.preventDefault();
-
-  if (!editPostText.trim() && !editPostImage) {
+  const images = editPostImages.slice(0, 20);
+  if (!editPostText.trim() && !images.length) {
     return notify("Post cannot be empty.");
   }
 
   setPosts(prev => prev.map(post =>
     post.id === editingPost.id
-      ? { ...post, text: editPostText.trim(), image: editPostImage }
+      ? { ...post, text: editPostText.trim(), images, image: images[0] || "", imagePositions: editPostImagePositions.slice(0, images.length) }
       : post
   ));
 
   setEditingPost(null);
+  setEditPostImage("");
+  setEditPostImages([]);
+  setEditPostImagePositions([]);
   notify("Post updated successfully.");
 }
 
@@ -818,75 +1018,264 @@ function restorePost(postId) {
   notify("Post restored to Community.");
 }
 
-function handleEditPostImage(event) {
-  const file = event.target.files?.[0];
-  if (!file) return;
+async function handleEditPostImage(event) {
+  const files = Array.from(event.target.files || []);
+  event.target.value = "";
+  if (!files.length) return;
+  const remaining = 20 - editPostImages.length;
+  if (remaining <= 0) return notify("You can upload up to 20 photos in one post.");
+  if (files.length > remaining) return notify(`You can add only ${remaining} more photo(s). Maximum 20 photos per post.`);
+  if (files.some(file => !file.type.startsWith("image/"))) return notify("Please choose image files only.");
+  if (files.some(file => file.size > 3 * 1024 * 1024)) return notify("Each photo must be smaller than 3 MB.");
 
-  if (!file.type.startsWith("image/")) {
-    return notify("Please choose an image file.");
+  try {
+    const compressed = await Promise.all(files.map(file => new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Image could not be read."));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("Invalid image file."));
+        img.onload = () => {
+          const maxSide = 1600;
+          const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL("image/jpeg", 0.76));
+        };
+        img.src = String(reader.result);
+      };
+      reader.readAsDataURL(file);
+    })));
+    setEditPostImages(prev => {
+      const next = [...prev, ...compressed].slice(0, 20);
+      setEditPostImage(next[0] || "");
+      return next;
+    });
+    setEditPostImagePositions(prev => [...prev, ...compressed.map(() => ({ x: 50, y: 50 }))].slice(0, 20));
+  } catch {
+    notify("Some photos could not be added. Please try again.");
+  }
+}
+
+async function handleServiceImages(event) {
+  const files = Array.from(event.target.files || []);
+  event.target.value = "";
+  if (!files.length) return;
+
+  const currentImages = serviceForm.images || [];
+  const remaining = 5 - currentImages.length;
+  if (remaining <= 0) return notify("You can upload up to 5 photos for one service.");
+  if (files.length > remaining) return notify(`You can add only ${remaining} more photo(s). Maximum 5 photos per service.`);
+
+  const validFiles = files.filter(file => file.type.startsWith("image/"));
+  if (validFiles.length !== files.length) return notify("Please select image files only.");
+  if (validFiles.some(file => file.size > 5 * 1024 * 1024)) {
+    return notify("Each image must be smaller than 5 MB.");
   }
 
-  if (file.size > 3 * 1024 * 1024) {
-    return notify("Please choose an image smaller than 3 MB.");
-  }
+  try {
+    const compressedImages = await Promise.all(validFiles.map(file => new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("Image could not be read."));
+      reader.onload = () => {
+        const image = new Image();
+        image.onerror = () => reject(new Error("Invalid image file."));
+        image.onload = () => {
+          const maxSide = 1200;
+          const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(image.width * scale));
+          canvas.height = Math.max(1, Math.round(image.height * scale));
+          const context = canvas.getContext("2d");
+          context.drawImage(image, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL("image/jpeg", 0.78));
+        };
+        image.src = String(reader.result);
+      };
+      reader.readAsDataURL(file);
+    })));
 
-  const reader = new FileReader();
-  reader.onload = () => setEditPostImage(String(reader.result));
-  reader.readAsDataURL(file);
+    setServiceForm(prev => ({ ...prev, images: [...(prev.images || []), ...compressedImages].slice(0, 5) }));
+    notify(`${compressedImages.length} service photo(s) added.`);
+  } catch {
+    notify("Some images could not be uploaded. Please try again.");
+  }
+}
+
+function removeServiceImage(index) {
+  setServiceForm(prev => ({ ...prev, images: (prev.images || []).filter((_, imageIndex) => imageIndex !== index) }));
+}
+
+function startServicePhotoOrderDrag(event, index) {
+  event.stopPropagation();
+  servicePhotoOrderDragRef.current = { index };
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", String(index));
+  }
+}
+
+function reorderServicePhoto(targetIndex) {
+  const drag = servicePhotoOrderDragRef.current;
+  if (!drag || drag.index === targetIndex) return;
+  setServiceForm(prev => {
+    const nextImages = [...(prev.images || [])];
+    const [movedImage] = nextImages.splice(drag.index, 1);
+    nextImages.splice(targetIndex, 0, movedImage);
+    return { ...prev, images: nextImages };
+  });
+  servicePhotoOrderDragRef.current = null;
+}
+
+function openServiceImageCrop(index) {
+  setServiceCropIndex(index);
+  setServiceCropZoom(1);
+  setServiceCropX(0);
+  setServiceCropY(0);
+}
+
+function applyServiceImageCrop() {
+  const source = serviceForm.images?.[serviceCropIndex];
+  if (!source) return;
+
+  const image = new Image();
+  image.onerror = () => notify("This image could not be cropped. Please try another photo.");
+  image.onload = () => {
+    const side = Math.min(image.naturalWidth, image.naturalHeight);
+    const cropSide = side / serviceCropZoom;
+    const extraX = image.naturalWidth - cropSide;
+    const extraY = image.naturalHeight - cropSide;
+    const sx = Math.max(0, Math.min(extraX, extraX / 2 + (extraX * serviceCropX) / 200));
+    const sy = Math.max(0, Math.min(extraY, extraY / 2 + (extraY * serviceCropY) / 200));
+    const canvas = document.createElement("canvas");
+    canvas.width = 1200;
+    canvas.height = 1200;
+    const context = canvas.getContext("2d");
+    if (!context) return notify("Image editor is not available in this browser.");
+    context.drawImage(image, sx, sy, cropSide, cropSide, 0, 0, 1200, 1200);
+    const croppedImage = canvas.toDataURL("image/jpeg", 0.88);
+    setServiceForm(prev => ({
+      ...prev,
+      images: (prev.images || []).map((item, index) => index === serviceCropIndex ? croppedImage : item)
+    }));
+    setServiceCropIndex(null);
+    notify("Service photo cropped successfully.");
+  };
+  image.src = source;
+}
+
+function openServiceEditor(serviceId) {
+  const service = services.find(item => String(item.id) === String(serviceId));
+  if (!service) return;
+
+  setEditingServiceId(service.id);
+  setServiceForm({
+    title: service.title || "",
+    category: service.category || "Home services",
+    price: String(service.price ?? ""),
+    city: service.city || "",
+    description: service.description || "",
+    images: service.images?.length ? service.images : (service.image ? [service.image] : [])
+  });
+  setShowService(true);
+}
+
+function openNewServiceForm() {
+  setEditingServiceId(null);
+  setServiceForm({ title: "", category: "Home services", price: "", city: "", description: "", images: [] });
+  setShowService(true);
 }
 
 function publishService(event) {
   event.preventDefault();
 
-  if (
-    !serviceForm.title.trim() ||
-    !serviceForm.price ||
-    !serviceForm.city.trim()
-  ) {
-    return;
+  if (!serviceForm.title.trim() || !serviceForm.price || !serviceForm.city.trim()) {
+    return notify("Please complete the service name, price and city.");
   }
 
-  const newService = {
-    id: crypto.randomUUID(),
-    ...serviceForm,
-    provider: currentUser.name,
-    providerId: currentUser.id,
-    providerEmail: currentUser.email,
-    price: Number(serviceForm.price),
-    rating: 0,
-    image: "",
-    status: "active",
-    createdAt: Date.now()
-  };
+  if (editingServiceId) {
+    setServices(prev => {
+      const updatedServices = prev.map(item =>
+        String(item.id) === String(editingServiceId)
+          ? {
+              ...item,
+              ...serviceForm,
+              title: serviceForm.title.trim(),
+              city: serviceForm.city.trim(),
+              description: serviceForm.description.trim(),
+              price: Number(serviceForm.price),
+              images: serviceForm.images || [],
+              image: serviceForm.images?.[0] || "",
+              updatedAt: Date.now()
+            }
+          : item
+      );
+      writeStore(STORAGE.services, updatedServices);
+      return updatedServices;
+    });
+    notify("Your service listing has been updated.");
+  } else {
+    const newService = {
+      id: crypto.randomUUID(),
+      ...serviceForm,
+      title: serviceForm.title.trim(),
+      city: serviceForm.city.trim(),
+      description: serviceForm.description.trim(),
+      provider: currentUser.name,
+      providerId: currentUser.id,
+      providerEmail: currentUser.email,
+      price: Number(serviceForm.price),
+      rating: 0,
+      images: serviceForm.images || [],
+      image: serviceForm.images?.[0] || "",
+      status: "active",
+      createdAt: Date.now()
+    };
 
-  setServices(prev => {
-    const updatedServices = [newService, ...prev];
-    writeStore(STORAGE.services, updatedServices);
-    return updatedServices;
-  });
+    setServices(prev => {
+      const updatedServices = [newService, ...prev];
+      writeStore(STORAGE.services, updatedServices);
+      return updatedServices;
+    });
+    notify("Your service listing has been published.");
+  }
 
-  setServiceForm({
-    title: "",
-    category: "Home services",
-    price: "",
-    city: "",
-    description: ""
-  });
-
+  setServiceForm({ title: "", category: "Home services", price: "", city: "", description: "", images: [] });
+  setEditingServiceId(null);
   setShowService(false);
-  navigate("Discover work & services");
-
-  notify("Your service listing has been published.");
 }
 
   function requestBooking(service) {
     if (service.provider === currentUser.name) return notify("You cannot book your own listing.");
+    setBookingAddressForm({ address: "", landmark: "", phone: currentUser?.phone || "", latitude: null, longitude: null });
+    setBookingLocationStatus("");
     setBookingService(service);
+  }
+
+  function captureBookingLocation() {
+    if (!navigator.geolocation) {
+      setBookingLocationStatus(tx("Location is not supported by this browser. Enter your address manually.", "इस ब्राउज़र में लोकेशन सपोर्ट नहीं है। पता खुद भरें।", "આ બ્રાઉઝરમાં લોકેશન સપોર્ટ નથી. સરનામું જાતે લખો."));
+      return;
+    }
+    setBookingLocationStatus(tx("Requesting location permission...", "लोकेशन की अनुमति मांगी जा रही है...", "લોકેશનની પરવાનગી માંગવામાં આવી રહી છે..."));
+    navigator.geolocation.getCurrentPosition(
+      position => {
+        setBookingAddressForm(prev => ({ ...prev, latitude: position.coords.latitude, longitude: position.coords.longitude }));
+        setBookingLocationStatus(tx("Location captured. Please also enter your full house address.", "लोकेशन मिल गई। कृपया घर का पूरा पता भी भरें।", "લોકેશન મળી ગઈ. કૃપા કરીને ઘરનું પૂરું સરનામું પણ લખો."));
+      },
+      () => setBookingLocationStatus(tx("Location permission was not granted. Please enter your address manually.", "लोकेशन की अनुमति नहीं मिली। कृपया पता खुद भरें।", "લોકેશનની પરવાનગી મળી નથી. કૃપા કરીને સરનામું જાતે લખો.")),
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+    );
   }
   
 function confirmBooking(event) {
   event.preventDefault();
   if (!bookingService) return;
+  if (!bookingAddressForm.address.trim() || !bookingAddressForm.phone.trim()) {
+    return notify(tx("Please enter your complete home address and contact number.", "कृपया घर का पूरा पता और संपर्क नंबर भरें।", "કૃપા કરીને ઘરનું પૂરું સરનામું અને સંપર્ક નંબર લખો."));
+  }
 
   const providerUser = users.find(
     user => user.name === bookingService.provider
@@ -910,8 +1299,14 @@ function confirmBooking(event) {
     providerEmail: providerUser?.email || "",
     customer: currentUser.name,
     customerEmail: currentUser.email,
-    city: bookingService.city || "",
+    city: currentUser.city || bookingService.city || "",
+    customerAddress: bookingAddressForm.address.trim(),
+    customerLandmark: bookingAddressForm.landmark.trim(),
+    customerPhone: bookingAddressForm.phone.trim(),
+    customerLatitude: bookingAddressForm.latitude,
+    customerLongitude: bookingAddressForm.longitude,
     price: bookingService.price ?? "",
+    description: bookingService.description || "",
     status: "Requested",
     createdAt: new Date().toISOString()
   }, ...prev]);
@@ -925,34 +1320,134 @@ function confirmBooking(event) {
   ));
 }
 
+
+function saveBookingReview(id, rating, description) {
+  const booking = bookings.find(item => String(item.id) === String(id));
+  if (!booking || booking.status !== "Completed" || booking.review) return;
+  const cleanDescription = String(description || "").trim();
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5 || !cleanDescription) {
+    notify(tx("Please select a rating and write your feedback.", "कृपया रेटिंग चुनें और अपना फीडबैक लिखें।", "કૃપા કરીને રેટિંગ પસંદ કરો અને તમારો પ્રતિસાદ લખો."));
+    return;
+  }
+  const reviewCreatedAt = new Date().toISOString();
+  setBookings(prev => prev.map(item => String(item.id) === String(id) ? {
+    ...item,
+    review: {
+      rating,
+      description: cleanDescription,
+      customer: item.customer || currentUser?.name || "Customer",
+      customerEmail: item.customerEmail || currentUser?.email || "",
+      createdAt: reviewCreatedAt,
+      hidden: false
+    }
+  } : item));
+
+  // Notify the service provider as soon as a customer submits feedback.
+  const providerUser = users.find(user =>
+    (booking.providerEmail && String(user.email || "").toLowerCase() === String(booking.providerEmail).toLowerCase()) ||
+    String(user.name || "").trim().toLowerCase() === String(booking.provider || "").trim().toLowerCase()
+  );
+  const feedbackMessage = `${booking.title || "Your service"} received a ${rating}-star review from ${booking.customer || currentUser?.name || "a customer"}.`;
+  if (providerUser && String(providerUser.id) !== String(currentUser?.id)) {
+    addNotification(
+      providerUser.id,
+      tx("New Service Feedback", "नई सर्विस प्रतिक्रिया", "નવો સર્વિસ પ્રતિસાદ"),
+      feedbackMessage,
+      "review",
+      "My bookings",
+      null,
+      { bookingId: booking.id, rating }
+    );
+  }
+
+  // Also notify administrators so they can review or moderate submitted feedback.
+  users.filter(user => user.role === "admin" && String(user.id) !== String(currentUser?.id) && String(user.id) !== String(providerUser?.id || ""))
+    .forEach(adminUser => addNotification(
+      adminUser.id,
+      tx("New Service Feedback", "नई सर्विस प्रतिक्रिया", "નવો સર્વિસ પ્રતિસાદ"),
+      feedbackMessage,
+      "review",
+      "My bookings",
+      null,
+      { bookingId: booking.id, rating }
+    ));
+
+  notify(tx("Thank you! Your review has been submitted.", "धन्यवाद! आपका रिव्यू सबमिट हो गया।", "આભાર! તમારો રિવ્યૂ સબમિટ થયો."));
+}
+
+function moderateBookingReview(id, hidden) {
+  setBookings(prev => prev.map(item => String(item.id) === String(id) && item.review
+    ? { ...item, review: { ...item.review, hidden: Boolean(hidden), moderatedAt: new Date().toISOString() } }
+    : item));
+  notify(hidden ? "Review hidden from public view." : "Review restored.");
+}
+
+
 function updateBooking(id, status) {
   const booking = bookings.find(item => item.id === id);
 
+  if (!booking) return;
+
+  const changedAt = new Date().toISOString();
+
   setBookings(prev =>
-    prev.map(item =>
-      item.id === id ? { ...item, status } : item
-    )
+    prev.map(item => {
+      if (item.id !== id) return item;
+
+      const previousHistory = Array.isArray(item.statusHistory)
+        && item.statusHistory.length
+        ? item.statusHistory
+        : [{
+            status: item.status || "Requested",
+            at: item.createdAt || changedAt
+          }];
+
+      return {
+        ...item,
+        status,
+        statusUpdatedAt: changedAt,
+        statusHistory: [
+          ...previousHistory,
+          {
+            status,
+            at: changedAt,
+            changedBy: currentUser?.name || "Member"
+          }
+        ]
+      };
+    })
   );
 
-  if (booking) {
-    const customer = users.find(
-      user => user.email === booking.customerEmail
-    );
+  // Notify the other person involved in the booking.
+  const isCustomerAction =
+    currentUser?.email === booking.customerEmail;
 
-    if (customer) {
-      addNotification(
-        customer.id,
-        tx("Booking Update", "बुकिंग अपडेट", "બુકિંગ અપડેટ"),
-        `${currentUser.name}: ${booking.title} - ${status}`,
-        "booking",
-        "My bookings"
-      );
-    }
+  const recipient = isCustomerAction
+    ? users.find(user =>
+        (booking.providerEmail && user.email === booking.providerEmail) ||
+        user.name === booking.provider
+      )
+    : users.find(user => user.email === booking.customerEmail);
+
+  if (recipient && String(recipient.id) !== String(currentUser?.id)) {
+    addNotification(
+      recipient.id,
+      tx("Booking Update", "बुकिंग अपडेट", "બુકિંગ અપડેટ"),
+      `${booking.title} - ${status}`,
+      "booking",
+      "My bookings"
+    );
   }
 
-  notify(
-    `${tx("Booking", "बुकिंग", "બુકિંગ")} ${status.toLowerCase()}.`
-  );
+  const message = {
+    Accepted: tx("Booking accepted.", "बुकिंग स्वीकार कर ली गई।", "બુકિંગ સ્વીકારાયું."),
+    Declined: tx("Booking declined.", "बुकिंग अस्वीकार कर दी गई।", "બુકિંગ નકારાયું."),
+    Completed: tx("Booking marked as completed.", "बुकिंग पूरी हुई मार्क कर दी गई।", "બુકિંગ પૂર્ણ થયું."),
+    Cancelled: tx("Booking request cancelled.", "बुकिंग अनुरोध रद्द कर दिया गया।", "બુકિંગ વિનંતી રદ થઈ."),
+    Requested: tx("Booking requested.", "बुकिंग अनुरोध किया गया।", "બુકિંગ વિનંતી કરાઈ.")
+  };
+
+  notify(message[status] || `Booking ${status.toLowerCase()}.`);
 }
 
 
@@ -1190,7 +1685,8 @@ return (
         ["like", "Like Notifications", "लाइक नोटिफिकेशन", "લાઈક નોટિફિકેશન"],
         ["comment", "Comment Notifications", "कमेंट नोटिफिकेशन", "કમેન્ટ નોટિફિકેશન"],
         ["follow", "Follow Notifications", "फॉलो नोटिफिकेशन", "ફોલો નોટિફિકેશન"],
-        ["booking", "Booking Notifications", "बुकिंग नोटिफिकेशन", "બુકિંગ નોટિફિકેશન"]
+        ["booking", "Booking Notifications", "बुकिंग नोटिफिकेशन", "બુકિંગ નોટિફિકેશન"],
+        ["review", "Feedback Notifications", "फीडबैक नोटिफिकेशन", "ફીડબેક નોટિફિકેશન"]
       ].map(([type, en, hi, gu]) => (
         <label key={type} style={{display:"flex", justifyContent:"space-between", padding:"10px 14px"}}>
           <span>{tx(en, hi, gu)}</span>
@@ -1302,7 +1798,9 @@ return (
           ? tx("New Booking Request", "नई बुकिंग रिक्वेस्ट", "નવી બુકિંગ વિનંતી")
           : item.title === "Booking Update"
             ? tx("Booking Update", "बुकिंग अपडेट", "બુકિંગ અપડેટ")
-            : item.title}
+            : item.title === "New Service Feedback"
+              ? tx("New Service Feedback", "नई सर्विस प्रतिक्रिया", "નવો સર્વિસ પ્રતિસાદ")
+              : item.title}
 </strong>
 
 
@@ -1418,35 +1916,35 @@ return (
       bookings={bookings}
       onNavigate={navigate}
       onPost={() => setShowPost(true)}
-      onList={() => setShowService(true)}
+      onList={openNewServiceForm}
       onBook={requestBooking}
     />
   )}
 
   {page === "Community" && (
-   <Community
-  users={users}
-  onOpenProfile={openMemberProfile}
-  onToggleFollow={toggleFollow}
-  posts={posts}
-      onLike={toggleLike}
-      onPost={() => setShowPost(true)}
-      user={currentUser}
-      currentUserId={currentUser.id || currentUser.email}
-      highlightedPostId={sharedPostId}
-      onEditPost={startEditPost}
-      onTogglePostSetting={togglePostSetting}
-      onArchivePost={archivePost}
-      onRestorePost={restorePost}
-      openComments={openComments}
-      setOpenComments={setOpenComments}
-      commentDrafts={commentDrafts}
-      setCommentDrafts={setCommentDrafts}
-      onComment={addComment}
-    />
-  )}
-
+  <Community
+    users={users}
+    onOpenProfile={openMemberProfile}
+    onToggleFollow={toggleFollow}
+    posts={posts}
+    onLike={toggleLike}
+    onPost={() => setShowPost(true)}
+    user={currentUser}
+    currentUserId={currentUser.id || currentUser.email}
+    highlightedPostId={sharedPostId}
+    onEditPost={startEditPost}
+    onTogglePostSetting={togglePostSetting}
+    onArchivePost={archivePost}
+    onRestorePost={restorePost}
+    openComments={openComments}
+    setOpenComments={setOpenComments}
+    commentDrafts={commentDrafts}
+    setCommentDrafts={setCommentDrafts}
+    onComment={addComment}
+  />
+)}
   {page === "Discover work & services" && (
+<<<<<<< Updated upstream
     <ServicesPage
       services={visibleServices}
       category={category}
@@ -1459,12 +1957,35 @@ return (
       users={users}
       onOpenProfile={openMemberProfile}
     />
+=======
+   <ServicesPage
+  services={visibleServices}
+  bookings={bookings}
+  category={category}
+  setCategory={setCategory}
+  search={search}
+  setSearch={setSearch}
+  locationFilter={locationFilter}
+  setLocationFilter={setLocationFilter}
+  maxPrice={maxPrice}
+  setMaxPrice={setMaxPrice}
+  sortBy={sortBy}
+  setSortBy={setSortBy}
+  onBook={requestBooking}
+  provider={isProvider}
+  onList={openNewServiceForm}
+  users={users}
+  onOpenProfile={openMemberProfile}
+/>
+>>>>>>> Stashed changes
   )}
 
   {page === "My work listings" && (
     <MyListings
       services={services.filter(item => item.provider === currentUser.name)}
-      onAdd={() => setShowService(true)}
+      bookings={bookings.filter(item => item.provider === currentUser.name)}
+      onAdd={openNewServiceForm}
+      onEdit={openServiceEditor}
       onRemove={id => {
         setServices(prev => prev.filter(item => item.id !== id));
         notify(tx(
@@ -1483,6 +2004,7 @@ return (
         item.customerEmail === currentUser.email ||
         item.provider === currentUser.name
       )}
+      onReview={saveBookingReview}
       admin={isAdmin}
       provider={isProvider}
       onUpdate={updateBooking}
@@ -1531,6 +2053,9 @@ return (
       commentDrafts={commentDrafts}
       setCommentDrafts={setCommentDrafts}
       onComment={addComment}
+      onEditPost={startEditPost}
+      onTogglePostSetting={togglePostSetting}
+      onArchivePost={archivePost}
     />
   )}
 
@@ -1572,6 +2097,8 @@ return (
   {page === "Work moderation" && (
     <ServiceModeration
       services={services}
+      bookings={bookings}
+      onModerateReview={moderateBookingReview}
       onStatus={(id, status) => {
         setServices(prev =>
           prev.map(item =>
@@ -1686,7 +2213,7 @@ return (
 {editingPost && (
   <Modal
     title={tx("Edit your post", "अपनी पोस्ट एडिट करें", "તમારી પોસ્ટ એડિટ કરો")}
-    onClose={() => setEditingPost(null)}
+    onClose={() => { setEditingPost(null); setEditPostImages([]); setEditPostImagePositions([]); }}
   >
     <form onSubmit={saveEditedPost} className="modal-form">
       <label>
@@ -1707,27 +2234,41 @@ return (
       <label className="upload-label">
         <span>
           <Plus size={17} />
-          {tx("Change photo", "फोटो बदलें", "ફોટો બદલો")}
+          {tx("Add / change photos", "फोटो जोड़ें / बदलें", "ફોટા ઉમેરો / બદલો")}
         </span>
-
         <input
           type="file"
           accept="image/*"
+          multiple
           onChange={handleEditPostImage}
+          disabled={editPostImages.length >= 20}
         />
       </label>
 
-      {editPostImage && (
-        <div className="upload-preview">
-          <img src={editPostImage} alt="Post preview" />
-
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => setEditPostImage("")}
-          >
-            <X size={16} />
-          </button>
+      {editPostImages.length > 0 && (
+        <div className="post-multi-image-preview">
+          <p className="post-image-drag-instruction">Select any photo and drag it to adjust its position. Each photo is adjusted separately.</p>
+          {editPostImages.map((src, index) => (
+            <div className="post-image-edit-card" key={`edit-${index}-${src.slice(0, 24)}`} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); reorderPostPhoto("edit", index); }}>
+              <span className="post-photo-reorder-handle" draggable="true" onDragStart={event => startPhotoOrderDrag(event, "edit", index)} onDragEnd={() => { photoOrderDragRef.current = null; }} title="Drag to change photo order">⠿ Drag to reorder</span>
+            <div
+                className="post-multi-image-item post-image-draggable"
+                onPointerDown={event => startImagePositionDrag(event, "edit", index)}
+                onPointerMove={moveImagePositionDrag}
+                onPointerUp={stopImagePositionDrag}
+                onPointerCancel={stopImagePositionDrag}
+                onLostPointerCapture={stopImagePositionDrag}
+                title="Drag photo to adjust its position"
+              >
+                <img src={src} alt={`Post photo ${index + 1}`} draggable="false" style={{ objectPosition: `${editPostImagePositions[index]?.x ?? 50}% ${editPostImagePositions[index]?.y ?? 50}%` }} />
+                <span className="post-image-drag-hint">Drag to move</span>
+                <button type="button" onPointerDown={event => event.stopPropagation()} onClick={() => removeEditPostImage(index)} aria-label={`Remove photo ${index + 1}`}>
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+          ))}
+          <span className="post-photo-count">{editPostImages.length}/20 photos</span>
         </div>
       )}
 
@@ -1745,7 +2286,8 @@ return (
     title={tx("Create a post", "पोस्ट बनाएं", "પોસ્ટ બનાવો")}
     onClose={() => {
       setShowPost(false);
-      setPostImage("");
+      setPostImages([]);
+      setPostImagePositions([]);
     }}
   >
     <form onSubmit={publishPost} className="modal-form">
@@ -1777,30 +2319,44 @@ return (
         <input
           type="file"
           accept="image/*"
+          multiple
           onChange={handlePostImage}
+          disabled={postImages.length >= 20}
         />
       </label>
 
-      {postImage && (
-        <div className="upload-preview">
-          <img src={postImage} alt="Post preview" />
-
-          <button
-            type="button"
-            className="icon-button"
-            onClick={() => setPostImage("")}
-            aria-label="Remove image"
-          >
-            <X size={16} />
-          </button>
+      {postImages.length > 0 && (
+        <div className="post-multi-image-preview">
+          <p className="post-image-drag-instruction">Select any photo and drag it to adjust its position. Each photo is adjusted separately.</p>
+          {postImages.map((src, index) => (
+            <div className="post-image-edit-card" key={`${index}-${src.slice(0, 24)}`} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); reorderPostPhoto("create", index); }}>
+              <span className="post-photo-reorder-handle" draggable="true" onDragStart={event => startPhotoOrderDrag(event, "create", index)} onDragEnd={() => { photoOrderDragRef.current = null; }} title="Drag to change photo order">⠿ Drag to reorder</span>
+              <div
+                className="post-multi-image-item post-image-draggable"
+                onPointerDown={event => startImagePositionDrag(event, "create", index)}
+                onPointerMove={moveImagePositionDrag}
+                onPointerUp={stopImagePositionDrag}
+                onPointerCancel={stopImagePositionDrag}
+                onLostPointerCapture={stopImagePositionDrag}
+                title="Drag photo to adjust its position"
+              >
+                <img src={src} alt={`Post photo ${index + 1}`} draggable="false" style={{ objectPosition: `${postImagePositions[index]?.x ?? 50}% ${postImagePositions[index]?.y ?? 50}%` }} />
+                <span className="post-image-drag-hint">Drag to move</span>
+                <button type="button" onPointerDown={event => event.stopPropagation()} onClick={() => removePostImage(index)} aria-label={`Remove photo ${index + 1}`}>
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+          ))}
+          <span className="post-photo-count">{postImages.length}/20 photos</span>
         </div>
       )}
 
       <p className="form-hint">
         {tx(
-          "One image up to 3 MB. You can publish text-only posts too.",
-          "अधिकतम 3 MB की एक इमेज। आप बिना फोटो के भी पोस्ट कर सकते हैं।",
-          "વધુમાં વધુ 3 MB ની એક ઇમેજ. તમે ફોટા વગર પણ પોસ્ટ કરી શકો છો."
+          "Add up to 20 photos. Each photo can be up to 3 MB. Text-only posts are also supported.",
+          "अधिकतम 20 फोटो जोड़ें। हर फोटो 3 MB तक हो सकती है। बिना फोटो के भी पोस्ट कर सकते हैं।",
+          "વધુમાં વધુ 20 ફોટા ઉમેરો. દરેક ફોટો 3 MB સુધીનો હોઈ શકે છે. ફોટા વગર પણ પોસ્ટ કરી શકો છો."
         )}
       </p>
 
@@ -1815,12 +2371,10 @@ return (
 {/* Create Service Modal */}
 {showService && (
   <Modal
-    title={tx(
-      "Create a service listing",
-      "नई सर्विस लिस्टिंग बनाएं",
-      "નવી સર્વિસ લિસ્ટિંગ બનાવો"
-    )}
-    onClose={() => setShowService(false)}
+    title={editingServiceId
+      ? tx("Edit service listing", "सर्विस लिस्टिंग अपडेट करें", "સર્વિસ લિસ્ટિંગ અપડેટ કરો")
+      : tx("Create a service listing", "नई सर्विस लिस्टिंग बनाएं", "નવી સર્વિસ લિસ્ટિંગ બનાવો")}
+    onClose={() => { setShowService(false); setEditingServiceId(null); }}
   >
     <form onSubmit={publishService} className="modal-form">
       <label>
@@ -1901,6 +2455,32 @@ return (
       </label>
 
       <label>
+        {tx("Service photos", "सर्विस की तस्वीरें", "સર્વિસના ફોટા")}
+        <input
+          type="file"
+          accept="image/*"
+          multiple
+          onChange={handleServiceImages}
+        />
+        <small style={{ display: "block", marginTop: 6, color: "var(--muted, #71817c)" }}>
+          {tx("Add up to 5 photos. Drag each photo to adjust its position, or use its handle to reorder.", "अधिकतम 5 फोटो जोड़ें। हर फोटो को drag करके position सेट करें या handle से उसका क्रम बदलें।", "વધુમાં વધુ 5 ફોટા ઉમેરો. દરેક ફોટો drag કરીને position ગોઠવો અથવા handleથી ક્રમ બદલો.")}
+        </small>
+      </label>
+
+      {(serviceForm.images || []).length > 0 && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(92px, 1fr))", gap: 10 }}>
+          {(serviceForm.images || []).map((image, index) => (
+            <div key={`${index}-${image.slice(0, 24)}`} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); reorderServicePhoto(index); }} style={{ position: "relative", minWidth: 0, padding: 5, border: "1px solid var(--border, #dce7e2)", borderRadius: 11, background: "var(--surface, #fff)" }}>
+              <button type="button" draggable="true" onDragStart={event => startServicePhotoOrderDrag(event, index)} onDragEnd={() => { servicePhotoOrderDragRef.current = null; }} title="Drag to reorder photos" style={{ width: "100%", marginBottom: 5, padding: "5px 4px", border: "1px dashed var(--green, #087f68)", borderRadius: 7, background: "var(--green-soft, #e9f5f0)", color: "var(--green, #087f68)", cursor: "grab", fontSize: 11, fontWeight: 700 }}>⠿ Drag to reorder · {index + 1}</button>
+              <img src={image} alt={`Service preview ${index + 1}`} draggable="false" style={{ width: "100%", height: 88, objectFit: "cover", borderRadius: 8, border: "1px solid var(--border, #dce7e2)" }} />
+              <button type="button" onClick={() => removeServiceImage(index)} aria-label="Remove service photo" style={{ position: "absolute", top: 42, right: 9, width: 25, height: 25, border: 0, borderRadius: "50%", background: "#fff", color: "#b42318", cursor: "pointer", fontWeight: 700 }}>×</button>
+              <button type="button" onClick={() => openServiceImageCrop(index)} style={{ width: "100%", marginTop: 6, padding: "6px 8px", border: "1px solid var(--green, #087f68)", borderRadius: 7, background: "var(--green-soft, #e9f5f0)", color: "var(--green, #087f68)", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>Select / Crop</button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <label>
         {tx("Description", "विवरण", "વર્ણન")}
 
         <textarea
@@ -1919,9 +2499,71 @@ return (
 
       <button className="primary-button" type="submit">
         <Plus size={17} />
-        {tx("Publish service", "सर्विस प्रकाशित करें", "સર્વિસ પ્રકાશિત કરો")}
+        {editingServiceId
+          ? tx("Save changes", "बदलाव सेव करें", "ફેરફારો સેવ કરો")
+          : tx("Publish service", "सर्विस प्रकाशित करें", "સર્વિસ પ્રકાશિત કરો")}
       </button>
     </form>
+  </Modal>
+)}
+
+{/* Service Image Preview and Crop Modal */}
+{serviceCropIndex !== null && serviceForm.images?.[serviceCropIndex] && (
+  <Modal
+    title={tx("Preview and crop photo", "फोटो प्रीव्यू और क्रॉप करें", "ફોટો પ્રિવ્યૂ અને ક્રોપ કરો")}
+    onClose={() => setServiceCropIndex(null)}
+  >
+    <div className="modal-form" style={{ gap: 14 }}>
+      <p style={{ margin: 0, color: "var(--muted, #71817c)", fontSize: 13 }}>
+        {tx("Adjust zoom and position, then apply the square crop.", "Zoom और position सेट करें, फिर square crop लागू करें।", "Zoom અને position ગોઠવો, પછી square crop લાગુ કરો.")}
+      </p>
+      <div
+        onPointerDown={event => {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          serviceCropDragRef.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, cropX: serviceCropX, cropY: serviceCropY, width: event.currentTarget.getBoundingClientRect().width, height: event.currentTarget.getBoundingClientRect().height };
+        }}
+        onPointerMove={event => {
+          const drag = serviceCropDragRef.current;
+          if (!drag || drag.pointerId !== event.pointerId) return;
+          setServiceCropX(Math.max(-100, Math.min(100, drag.cropX + ((event.clientX - drag.startX) / Math.max(1, drag.width)) * 200)));
+          setServiceCropY(Math.max(-100, Math.min(100, drag.cropY + ((event.clientY - drag.startY) / Math.max(1, drag.height)) * 200)));
+        }}
+        onPointerUp={() => { serviceCropDragRef.current = null; }}
+        onPointerCancel={() => { serviceCropDragRef.current = null; }}
+        style={{ width: "100%", maxWidth: 360, aspectRatio: "1 / 1", margin: "0 auto", overflow: "hidden", borderRadius: 14, background: "#101817", border: "1px solid var(--border, #dce7e2)", cursor: "grab", touchAction: "none", userSelect: "none" }}
+        title={tx("Drag the photo to move it", "फोटो को खींचकर position बदलें", "ફોટો ખેંચીને તેની સ્થિતિ બદલો")}
+      >
+        <img
+          src={serviceForm.images[serviceCropIndex]}
+          alt="Service photo crop preview"
+          draggable="false"
+          style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: `${50 + serviceCropX / 2}% ${50 + serviceCropY / 2}%`, transform: `scale(${serviceCropZoom})`, display: "block", pointerEvents: "none" }}
+        />
+      </div>
+      <p style={{ margin: "-6px 0 0", textAlign: "center", color: "var(--muted, #71817c)", fontSize: 12 }}>{tx("Click and hold the photo, then drag left, right, up or down.", "फोटो पर mouse दबाकर रखें और left, right, up या down drag करें।", "ફોટો પર mouse દબાવી રાખો અને left, right, up અથવા down drag કરો.")}</p>
+      <label>
+        <span style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+          <span>{tx("Zoom", "ज़ूम", "ઝૂમ")}</span><strong>{serviceCropZoom.toFixed(1)}×</strong>
+        </span>
+        <input type="range" min="1" max="3" step="0.1" value={serviceCropZoom} onChange={e => setServiceCropZoom(Number(e.target.value))} />
+      </label>
+      <label>
+        {tx("Horizontal position", "आड़ी position", "આડી સ્થિતિ")}
+        <input type="range" min="-100" max="100" step="1" value={serviceCropX} onChange={e => setServiceCropX(Number(e.target.value))} />
+      </label>
+      <label>
+        {tx("Vertical position", "खड़ी position", "ઊભી સ્થિતિ")}
+        <input type="range" min="-100" max="100" step="1" value={serviceCropY} onChange={e => setServiceCropY(Number(e.target.value))} />
+      </label>
+      <div style={{ display: "flex", gap: 10 }}>
+        <button type="button" className="secondary-button" style={{ flex: 1 }} onClick={() => { setServiceCropZoom(1); setServiceCropX(0); setServiceCropY(0); }}>
+          {tx("Reset", "रीसेट", "રીસેટ")}
+        </button>
+        <button type="button" className="primary-button" style={{ flex: 1 }} onClick={applyServiceImageCrop}>
+          {tx("Apply crop", "क्रॉप लागू करें", "ક્રોપ લાગુ કરો")}
+        </button>
+      </div>
+    </div>
   </Modal>
 )}
 
@@ -1953,11 +2595,33 @@ return (
     </div>
 
     <form onSubmit={confirmBooking} className="modal-form">
+      <div className="form-field">
+        <label>{tx("Your home address *", "आपके घर का पता *", "તમારું ઘરનું સરનામું *")}</label>
+        <textarea
+          required
+          rows={3}
+          value={bookingAddressForm.address}
+          onChange={event => setBookingAddressForm(prev => ({ ...prev, address: event.target.value }))}
+          placeholder={tx("House / Flat no., street, area, city, state, PIN code", "मकान / फ्लैट नंबर, सड़क, एरिया, शहर, राज्य, पिन कोड", "મકાન / ફ્લેટ નંબર, રસ્તો, વિસ્તાર, શહેર, રાજ્ય, પિન કોડ")}
+        />
+      </div>
+      <div className="form-field">
+        <label>{tx("Landmark (optional)", "लैंडमार्क (वैकल्पिक)", "લેન્ડમાર્ક (વૈકલ્પિક)")}</label>
+        <input value={bookingAddressForm.landmark} onChange={event => setBookingAddressForm(prev => ({ ...prev, landmark: event.target.value }))} placeholder={tx("Nearby school, shop or building", "पास का स्कूल, दुकान या बिल्डिंग", "નજીકની શાળા, દુકાન અથવા બિલ્ડિંગ")} />
+      </div>
+      <div className="form-field">
+        <label>{tx("Contact number *", "संपर्क नंबर *", "સંપર્ક નંબર *")}</label>
+        <input type="tel" required value={bookingAddressForm.phone} onChange={event => setBookingAddressForm(prev => ({ ...prev, phone: event.target.value }))} placeholder={tx("Your phone number", "आपका फोन नंबर", "તમારો ફોન નંબર")} />
+      </div>
+      <button type="button" className="subtle-button" onClick={captureBookingLocation}>
+        <MapPin size={16} /> {tx("Use my current location (optional)", "मेरी वर्तमान लोकेशन लें (वैकल्पिक)", "મારું વર્તમાન લોકેશન લો (વૈકલ્પિક)")}
+      </button>
+      {bookingLocationStatus && <p className="form-hint">{bookingLocationStatus}</p>}
       <p className="form-hint">
         {tx(
-          "Your request will be sent to the provider. Payment is not collected in this demo.",
-          "आपका अनुरोध सर्विस प्रोवाइडर को भेजा जाएगा। इस डेमो में भुगतान नहीं लिया जाएगा।",
-          "તમારી વિનંતી સર્વિસ પ્રોવાઇડરને મોકલવામાં આવશે. આ ડેમોમાં ચુકવણી લેવામાં આવતી નથી."
+          "Your address and contact number will be shared with the assigned service provider and ApanaSphere admin for this booking only. Payment is not collected in this demo.",
+          "आपका पता और संपर्क नंबर केवल इस बुकिंग के लिए संबंधित सर्विस प्रोवाइडर और ApanaSphere एडमिन के साथ साझा होगा। इस डेमो में भुगतान नहीं लिया जाएगा।",
+          "તમારું સરનામું અને સંપર્ક નંબર ફક્ત આ બુકિંગ માટે સંબંધિત સર્વિસ પ્રોવાઇડર અને ApanaSphere એડમિન સાથે શેર થશે. આ ડેમોમાં ચુકવણી લેવામાં આવતી નથી."
         )}
       </p>
 
@@ -2235,9 +2899,190 @@ function AuthScreen({ mode, setMode, form, setForm, error, onSubmit }) {
   );
 }
 
+<<<<<<< Updated upstream
 function Overview({ user, users, provider, admin, posts, services, bookings, onNavigate, onPost, onList, onBook }) {
     const { t } = useLanguage();
+=======
+
+
+  function Overview({ user, users, provider, admin, posts, services, bookings, onNavigate, onPost, onList, onBook }) {
+    const { language, t } = useLanguage();
+>>>>>>> Stashed changes
     const mine = bookings.filter(item => item.customerEmail === user.email || item.provider === user.name);
+
+    // Dedicated Work Dashboard: only service-provider accounts see this branch.
+    if (provider) {
+      const tx = {
+        en: {
+          eyebrow: "WORKSPACE", title: "Your work at a glance",
+          intro: "Manage your services, respond to customers and track your work activity.",
+          listings: "My listings", active: "Active listings", pending: "Pending requests",
+          completed: "Completed work", earnings: "Completed value",
+          quick: "Quick actions", add: "Publish a service",
+          addText: "Create a new service listing for customers to discover.",
+          manage: "Manage my listings", manageText: "Edit or remove the services you offer.",
+          requests: "Booking requests", requestsText: "Review requests and update their status.",
+          discover: "Discover services", discoverText: "Explore other work and services on ApanaSphere.",
+          recent: "Recent booking requests", viewAll: "View all bookings",
+          customer: "Customer", service: "Service", date: "Date", status: "Status",
+          noBookings: "No booking requests yet.", noListings: "You have not published any services yet.",
+          viewListings: "View my listings", allWork: "Your published services",
+          incomeNote: "Sum of bookings marked Completed", workTip: "Keep your listings clear and up to date to help customers find you."
+        },
+        hi: {
+          eyebrow: "वर्कस्पेस", title: "आपके काम का पूरा विवरण",
+          intro: "अपनी सेवाएँ मैनेज करें, ग्राहकों को जवाब दें और काम की गतिविधि देखें।",
+          listings: "मेरी लिस्टिंग", active: "सक्रिय लिस्टिंग", pending: "लंबित अनुरोध",
+          completed: "पूरा हुआ काम", earnings: "पूरे काम की राशि",
+          quick: "त्वरित कार्य", add: "नई सेवा प्रकाशित करें",
+          addText: "ग्राहकों के लिए नई सर्विस लिस्टिंग बनाएँ।",
+          manage: "मेरी लिस्टिंग मैनेज करें", manageText: "अपनी सेवाओं को एडिट या हटाएँ।",
+          requests: "बुकिंग अनुरोध", requestsText: "अनुरोध देखें और उनका स्टेटस अपडेट करें।",
+          discover: "सेवाएँ खोजें", discoverText: "ApanaSphere पर अन्य काम और सेवाएँ देखें।",
+          recent: "हाल के बुकिंग अनुरोध", viewAll: "सभी बुकिंग देखें",
+          customer: "ग्राहक", service: "सेवा", date: "तारीख", status: "स्थिति",
+          noBookings: "अभी कोई बुकिंग अनुरोध नहीं है।", noListings: "आपने अभी कोई सेवा प्रकाशित नहीं की है।",
+          viewListings: "मेरी लिस्टिंग देखें", allWork: "आपकी प्रकाशित सेवाएँ",
+          incomeNote: "Completed बुकिंग की कुल राशि", workTip: "ग्राहकों को आपको खोजने में मदद के लिए अपनी लिस्टिंग साफ़ और अपडेट रखें।"
+        },
+        gu: {
+          eyebrow: "વર્કસ્પેસ", title: "તમારા કામની એક નજર",
+          intro: "તમારી સેવાઓ મેનેજ કરો, ગ્રાહકોને જવાબ આપો અને કામની પ્રવૃત્તિ જુઓ.",
+          listings: "મારી લિસ્ટિંગ", active: "સક્રિય લિસ્ટિંગ", pending: "બાકી વિનંતીઓ",
+          completed: "પૂર્ણ થયેલ કામ", earnings: "પૂર્ણ કામની રકમ",
+          quick: "ઝડપી કામગીરી", add: "નવી સેવા પ્રકાશિત કરો",
+          addText: "ગ્રાહકો માટે નવી સર્વિસ લિસ્ટિંગ બનાવો.",
+          manage: "મારી લિસ્ટિંગ મેનેજ કરો", manageText: "તમારી સેવાઓ એડિટ અથવા દૂર કરો.",
+          requests: "બુકિંગ વિનંતીઓ", requestsText: "વિનંતીઓ જુઓ અને તેમની સ્થિતિ અપડેટ કરો.",
+          discover: "સેવાઓ શોધો", discoverText: "ApanaSphere પર અન્ય કામ અને સેવાઓ જુઓ.",
+          recent: "તાજેતરની બુકિંગ વિનંતીઓ", viewAll: "બધી બુકિંગ જુઓ",
+          customer: "ગ્રાહક", service: "સેવા", date: "તારીખ", status: "સ્થિતિ",
+          noBookings: "હજુ કોઈ બુકિંગ વિનંતી નથી.", noListings: "તમે હજી કોઈ સેવા પ્રકાશિત કરી નથી.",
+          viewListings: "મારી લિસ્ટિંગ જુઓ", allWork: "તમારી પ્રકાશિત સેવાઓ",
+          incomeNote: "Completed બુકિંગની કુલ રકમ", workTip: "ગ્રાહકો તમને શોધી શકે તે માટે તમારી લિસ્ટિંગ સ્પષ્ટ અને અપડેટ રાખો."
+        }
+      }[language] || {
+        eyebrow: "WORKSPACE", title: "Your work at a glance",
+        intro: "Manage your services, respond to customers and track your work activity.",
+        listings: "My listings", active: "Active listings", pending: "Pending requests",
+        completed: "Completed work", earnings: "Completed value", quick: "Quick actions",
+        add: "Publish a service", addText: "Create a new service listing for customers to discover.",
+        manage: "Manage my listings", manageText: "Edit or remove the services you offer.",
+        requests: "Booking requests", requestsText: "Review requests and update their status.",
+        discover: "Discover services", discoverText: "Explore other work and services on ApanaSphere.",
+        recent: "Recent booking requests", viewAll: "View all bookings",
+        customer: "Customer", service: "Service", date: "Date", status: "Status",
+        noBookings: "No booking requests yet.", noListings: "You have not published any services yet.",
+        viewListings: "View my listings", allWork: "Your published services",
+        incomeNote: "Sum of bookings marked Completed", workTip: "Keep your listings clear and up to date to help customers find you."
+      };
+
+      const myServices = services.filter(item =>
+        (item.providerId && String(item.providerId) === String(user.id)) ||
+        (!item.providerId && String(item.provider || "").trim() === String(user.name || "").trim())
+      );
+      const myBookings = bookings.filter(item =>
+        (item.providerEmail && String(item.providerEmail).toLowerCase() === String(user.email || "").toLowerCase()) ||
+        String(item.provider || "").trim() === String(user.name || "").trim()
+      );
+      const activeCount = myServices.filter(item => item.status === "active").length;
+      const pendingCount = myBookings.filter(item => ["Requested", "Pending"].includes(item.status)).length;
+      const completedBookings = myBookings.filter(item => item.status === "Completed");
+      const completedValue = completedBookings.reduce((sum, item) => sum + Number(item.price || 0), 0);
+      const recentBookings = [...myBookings].sort((a, b) =>
+        new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      ).slice(0, 5);
+
+      return (
+        <div className="page-stack work-dashboard">
+          <section className="welcome-hero">
+            <div className="hero-copy">
+              <span className="eyebrow light-eyebrow">{tx.eyebrow}</span>
+              <h2>{tx.title}, {user.name.split(" ")[0]}.</h2>
+              <p>{tx.intro}</p>
+              <button className="hero-button" onClick={() => onNavigate("My work listings")}>
+                {tx.manage} <ArrowRight size={16}/>
+              </button>
+            </div>
+            <div className="hero-art" aria-hidden="true">
+              <div className="hero-orbit orbit-one"/>
+              <div className="hero-orbit orbit-two"/>
+              <div className="hero-symbol-large"><BriefcaseBusiness size={58}/></div>
+              <div className="hero-float float-top"><CheckCircle2 size={17}/><span>{tx.active}</span></div>
+              <div className="hero-float float-bottom"><FileText size={17}/><span>{tx.requests}</span></div>
+            </div>
+          </section>
+
+          <div className="section-heading">
+            <div><span className="eyebrow">{tx.eyebrow}</span><h2>{tx.title}</h2><p>{tx.intro}</p></div>
+          </div>
+
+          <div className="metric-grid">
+            <Metric icon={BriefcaseBusiness} label={tx.listings} value={myServices.length} note={tx.allWork}/>
+            <Metric icon={CheckCircle2} label={tx.active} value={activeCount} note={tx.listings}/>
+            <Metric icon={FileText} label={tx.pending} value={pendingCount} note={tx.requests}/>
+            <Metric icon={Check} label={tx.completed} value={completedBookings.length} note={tx.completed}/>
+            <Metric icon={Activity} label={tx.earnings} value={money(completedValue)} note={tx.incomeNote}/>
+          </div>
+
+          <div className="section-heading section-heading-spaced">
+            <div><span className="eyebrow">{tx.quick}</span><h2>{tx.quick}</h2></div>
+          </div>
+          <div className="action-grid">
+            <ActionCard icon={Plus} title={tx.add} text={tx.addText} onClick={onList}/>
+            <ActionCard icon={BriefcaseBusiness} title={tx.manage} text={tx.manageText} onClick={() => onNavigate("My work listings")}/>
+            <ActionCard icon={FileText} title={tx.requests} text={tx.requestsText} onClick={() => onNavigate("My bookings")}/>
+            <ActionCard icon={Compass} title={tx.discover} text={tx.discoverText} onClick={() => onNavigate("Discover work & services")}/>
+          </div>
+
+          <section className="table-card" style={{padding: 22}}>
+            <div className="section-heading">
+              <div><span className="eyebrow">{tx.requests}</span><h2>{tx.recent}</h2></div>
+              <button className="text-button" onClick={() => onNavigate("My bookings")}>{tx.viewAll} <ArrowRight size={15}/></button>
+            </div>
+            {recentBookings.length ? (
+              <div style={{display:"grid", gap:12}}>
+                {recentBookings.map(item => (
+                  <div key={item.id} style={{display:"grid", gridTemplateColumns:"minmax(0,1fr) auto", gap:12, alignItems:"center", padding:"13px 0", borderBottom:"1px solid var(--border, #e7ece9)"}}>
+                    <div style={{minWidth:0}}>
+                      <strong>{item.title || tx.service}</strong>
+                      <div style={{fontSize:13, opacity:.72, marginTop:4}}>{tx.customer}: {item.customer || "—"} · {item.createdAt ? new Date(item.createdAt).toLocaleDateString(language === "hi" ? "hi-IN" : language === "gu" ? "gu-IN" : "en-IN") : "—"}</div>
+                    </div>
+                    <span className="status-pill">{item.status || "Requested"}</span>
+                  </div>
+                ))}
+              </div>
+            ) : <p style={{opacity:.7, margin:0}}>{tx.noBookings}</p>}
+          </section>
+
+          <section className="table-card" style={{padding:22}}>
+            <div className="section-heading">
+              <div><span className="eyebrow">{tx.listings}</span><h2>{tx.allWork}</h2></div>
+              <button className="text-button" onClick={() => onNavigate("My work listings")}>{tx.viewListings} <ArrowRight size={15}/></button>
+            </div>
+            {myServices.length ? (
+              <div className="preview-grid">
+                {myServices.slice(0,3).map(service => (
+                  <article className="preview-card" key={service.id}>
+                    <div className="preview-image">
+                      {service.image ? <img src={service.image} alt=""/> : <div className="image-placeholder"><BriefcaseBusiness/></div>}
+                      <span>{service.category}</span>
+                    </div>
+                    <div className="preview-copy">
+                      <h3>{service.title}</h3>
+                      <p><MapPin size={13}/>{service.city || user.city || "—"}</p>
+                      <strong>{money(service.price)}</strong>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : <p style={{opacity:.7, margin:0}}>{tx.noListings}</p>}
+          </section>
+
+          <p style={{fontSize:13, opacity:.7, margin:"0 2px"}}><Sparkles size={14} style={{display:"inline", verticalAlign:"-2px"}}/> {tx.workTip}</p>
+        </div>
+      );
+    }
 
     return (
       <div className="page-stack">
@@ -2437,6 +3282,47 @@ function Metric({ icon: Icon, label, value, note }) {
 }
 function ActionCard({ icon: Icon, title, text, onClick }) {
   return <button className="action-card" onClick={onClick}><span className="action-icon"><Icon size={20}/></span><span className="action-copy"><strong>{title}</strong><small>{text}</small></span><ArrowRight size={17} className="action-arrow"/></button>;
+}
+
+
+function PostImageCarousel({ images = [], imagePositions = [], alt = "Community post photo" }) {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const trackRef = React.useRef(null);
+  const validImages = (Array.isArray(images) ? images : []).filter(Boolean);
+
+  useEffect(() => {
+    setActiveIndex(0);
+    if (trackRef.current) trackRef.current.scrollTo({ left: 0, behavior: "auto" });
+  }, [validImages.length]);
+
+  if (!validImages.length) return null;
+  const handleScroll = event => {
+    const node = event.currentTarget;
+    const width = node.clientWidth || 1;
+    setActiveIndex(Math.max(0, Math.min(validImages.length - 1, Math.round(node.scrollLeft / width))));
+  };
+
+  return (
+    <div className="post-carousel">
+      <div className="post-carousel-track" ref={trackRef} onScroll={handleScroll}>
+        {validImages.map((src, index) => (
+          <div className="post-carousel-slide" key={`${index}-${src.slice(0, 24)}`}>
+            <img src={src} alt={`${alt} ${index + 1}`} className="post-carousel-image" style={{ objectPosition: `${imagePositions[index]?.x ?? 50}% ${imagePositions[index]?.y ?? 50}%` }} draggable="false" />
+          </div>
+        ))}
+      </div>
+      {validImages.length > 1 && (
+        <>
+          <span className="post-carousel-counter">{activeIndex + 1} / {validImages.length}</span>
+          <div className="post-carousel-dots" aria-label="Photo position">
+            {validImages.map((_, index) => (
+              <span key={index} className={`post-carousel-dot ${index === activeIndex ? "active" : ""}`} />
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 function Community({
@@ -2789,12 +3675,14 @@ function Community({
 
             {post.text && <p>{post.text}</p>}
 
-            {post.image && (
-              <img
-                className="post-photo"
-                src={post.image}
-                alt="Community post"
-              />
+            {(post.images?.length ? post.images : (post.image ? [post.image] : [])).length > 0 && (
+              <div className="community-post-photos">
+                <PostImageCarousel
+                  images={post.images?.length ? post.images : [post.image]}
+                  imagePositions={post.imagePositions || []}
+                  alt={`${post.author || "Community member"} post photo`}
+                />
+              </div>
             )}
 
             <div className="post-meta">
@@ -2925,6 +3813,7 @@ function Community({
 
 function ServicesPage({
   services,
+  bookings = [],
   category,
   setCategory,
   search,
@@ -3098,6 +3987,7 @@ function ServicesPage({
         <ServiceCard
           key={item.id}
           item={item}
+          reviews={bookings.filter(booking => String(booking.serviceId) === String(item.id) && booking.review && !booking.review.hidden)}
           onBook={onBook}
           users={users}
           onOpenProfile={onOpenProfile}
@@ -3119,8 +4009,14 @@ function ServicesPage({
 }
 
 
-function ServiceCard({ item, onBook, users = [], onOpenProfile = () => {} }) {
+function ServiceCard({ item, reviews = [], onBook, users = [], onOpenProfile = () => {} }) {
   const { language } = useLanguage();
+  const serviceImages = (Array.isArray(item.images) && item.images.length ? item.images : item.image ? [item.image] : []);
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const activeServiceImage = serviceImages[Math.min(activeImageIndex, Math.max(0, serviceImages.length - 1))];
+  const averageReviewRating = reviews.length
+    ? (reviews.reduce((sum, booking) => sum + Number(booking.review.rating || 0), 0) / reviews.length).toFixed(1)
+    : null;
 
   const translations = {
     en: {
@@ -3150,16 +4046,29 @@ function ServiceCard({ item, onBook, users = [], onOpenProfile = () => {} }) {
   };
 
   const tx = translations[language] || translations.en;
-  const providerUser = users.find(person =>
-    (item.providerId && String(person.id) === String(item.providerId)) ||
-    String(person.name || "").trim().toLowerCase() === String(item.provider || "").trim().toLowerCase()
-  );
+
+const providerUser = users.find(person =>
+  (item.providerId &&
+    String(person.id) === String(item.providerId)) ||
+  (item.providerEmail &&
+    String(person.email || "").toLowerCase() ===
+    String(item.providerEmail).toLowerCase()) ||
+  String(person.name || "").trim().toLowerCase() ===
+    String(item.provider || "").trim().toLowerCase()
+);
+
+const providerPhoto =
+  providerUser?.photo ||
+  providerUser?.profilePhoto ||
+  providerUser?.avatar ||
+  "";
+
 
   return (
     <article className="service-card">
       <div className="service-photo">
-        {item.image ? (
-          <img src={item.image} alt={item.title}/>
+        {activeServiceImage ? (
+          <img src={activeServiceImage} alt={`${item.title} photo ${activeImageIndex + 1}`}/>
         ) : (
           <div className="image-placeholder">
             <BriefcaseBusiness size={30}/>
@@ -3170,6 +4079,16 @@ function ServiceCard({ item, onBook, users = [], onOpenProfile = () => {} }) {
           <i/> {tx.available}
         </span>
       </div>
+
+      {serviceImages.length > 1 && (
+        <div style={{ display: "flex", gap: 7, padding: "9px 14px 0", overflowX: "auto" }}>
+          {serviceImages.map((image, index) => (
+            <button key={index} type="button" onClick={() => setActiveImageIndex(index)} aria-label={`Show service photo ${index + 1}`} style={{ padding: 0, border: activeImageIndex === index ? "2px solid var(--green, #087f68)" : "1px solid var(--border, #dce7e2)", borderRadius: 8, overflow: "hidden", background: "transparent", flex: "0 0 54px", height: 48, cursor: "pointer" }}>
+              <img src={image} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="service-card-body">
         <span className="eyebrow">{item.category}</span>
@@ -3189,9 +4108,37 @@ function ServiceCard({ item, onBook, users = [], onOpenProfile = () => {} }) {
             aria-label={`Open ${item.provider} profile`}
             style={{ display: "flex", alignItems: "center", gap: 9, minWidth: 0, padding: 0, border: 0, background: "transparent", color: "inherit", textAlign: "left", cursor: providerUser ? "pointer" : "default" }}
           >
-            <span className="avatar avatar-tiny">
-              {providerUser?.photo ? <img src={providerUser.photo} alt={`${item.provider} profile`} /> : initials(item.provider)}
-            </span>
+        
+<span
+  className="avatar avatar-tiny service-provider-avatar"
+  style={{
+    width: 44,
+    height: 44,
+    minWidth: 44,
+    borderRadius: "50%",
+    overflow: "hidden",
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center"
+  }}
+>
+  {providerPhoto ? (
+    <img
+      src={providerPhoto}
+      alt={`${item.provider} profile`}
+      style={{
+        width: "100%",
+        height: "100%",
+        borderRadius: "50%",
+        objectFit: "cover",
+        display: "block"
+      }}
+    />
+  ) : (
+    initials(item.provider)
+  )}
+</span>
+
             <span>
               {item.provider}
               <small>
@@ -3203,7 +4150,7 @@ function ServiceCard({ item, onBook, users = [], onOpenProfile = () => {} }) {
 
           <span className="rating">
             <Star size={13} fill="currentColor"/>
-            {item.rating || tx.new}
+            {averageReviewRating ? `${averageReviewRating} (${reviews.length})` : (item.rating || tx.new)}
           </span>
         </div>
 
@@ -3227,7 +4174,7 @@ function ServiceCard({ item, onBook, users = [], onOpenProfile = () => {} }) {
 }
 
 
-function MyListings({ services, onAdd, onRemove }) {
+function MyListings({ services, bookings = [], onAdd, onEdit, onRemove }) {
   const { language } = useLanguage();
 
   const translations = {
@@ -3238,6 +4185,7 @@ function MyListings({ services, onAdd, onRemove }) {
       add: "Add service",
       active: "Active",
       remove: "Remove",
+      edit: "Edit",
       empty: "No listings yet",
       emptyText: "Publish your first service to start receiving requests.",
       create: "Create listing"
@@ -3249,6 +4197,7 @@ function MyListings({ services, onAdd, onRemove }) {
       add: "सेवा जोड़ें",
       active: "सक्रिय",
       remove: "हटाएँ",
+      edit: "अपडेट",
       empty: "अभी कोई लिस्टिंग नहीं है",
       emptyText: "अनुरोध प्राप्त करने के लिए अपनी पहली सेवा प्रकाशित करें।",
       create: "लिस्टिंग बनाएँ"
@@ -3260,6 +4209,7 @@ function MyListings({ services, onAdd, onRemove }) {
       add: "સેવા ઉમેરો",
       active: "સક્રિય",
       remove: "દૂર કરો",
+      edit: "અપડેટ",
       empty: "હજુ કોઈ લિસ્ટિંગ નથી",
       emptyText: "વિનંતીઓ મેળવવા માટે તમારી પ્રથમ સેવા પ્રકાશિત કરો.",
       create: "લિસ્ટિંગ બનાવો"
@@ -3300,8 +4250,31 @@ function MyListings({ services, onAdd, onRemove }) {
               <strong>{money(item.price)}</strong>
 
               <span className="status-pill">{tx.active}</span>
+              {(() => {
+                const serviceReviews = bookings.filter(booking => String(booking.serviceId) === String(item.id) && booking.review && !booking.review.hidden);
+                const average = serviceReviews.length ? (serviceReviews.reduce((sum, booking) => sum + Number(booking.review.rating || 0), 0) / serviceReviews.length).toFixed(1) : null;
+                return (
+                  <div style={{ gridColumn: "1 / -1", width: "100%", borderTop: "1px solid var(--border, #e5ece9)", paddingTop: 12, marginTop: 4 }}>
+                    <strong style={{ fontSize: 13 }}>★ {average || "—"} · {serviceReviews.length} {language === "hi" ? "रिव्यू" : language === "gu" ? "રિવ્યૂ" : "reviews"}</strong>
+                    {serviceReviews.map(booking => (
+                      <div key={booking.id} style={{ marginTop: 9, padding: 10, borderRadius: 10, background: "var(--surface-soft, #f7faf8)" }}>
+                        <strong>{booking.review.customer || booking.customer}</strong> · {"★".repeat(Number(booking.review.rating || 0))}
+                        <p style={{ margin: "5px 0 0", fontSize: 13 }}>{booking.review.description}</p>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+<button
+  type="button"
+  className="service-edit-btn"
+  onClick={() => onEdit?.(item.id)}
+>
+  {tx.edit}
+</button>
 
               <button
+                type="button"
                 className="danger-button"
                 onClick={() => onRemove(item.id)}
               >
@@ -3329,94 +4302,200 @@ function MyListings({ services, onAdd, onRemove }) {
 }
 
 
-function Bookings({ bookings, admin, provider, onUpdate }) {
+
+function Bookings({ bookings = [], admin = false, provider = false, onUpdate = () => {}, onReview = () => {} }) {
   const { language } = useLanguage();
 
-  const translations = {
+  const [searchText, setSearchText] = useState("");
+  const [activeFilter, setActiveFilter] = useState("All");
+  const [selectedBooking, setSelectedBooking] = useState(null);
+  const [reviewBooking, setReviewBooking] = useState(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewDescription, setReviewDescription] = useState("");
+
+  useEffect(() => {
+    setReviewRating(5);
+    setReviewDescription("");
+  }, [selectedBooking?.id]);
+
+  const words = {
     en: {
-      eyebrow: "SERVICE ACTIVITY",
-      all: "All booking requests",
-      customer: "Customer requests",
-      mine: "My bookings",
-      adminText: "Monitor requests across the marketplace.",
-      providerText: "Review and update requests for your services.",
-      userText: "Track the status of your service requests.",
-      customerLabel: "Customer:",
-      providerLabel: "Provider:",
-      bookingId: "Booking ID:",
-      bookingDate: "Booking date:",
-      location: "Location:",
-      total: "Total bookings",
-      requestedCount: "Requested",
-      acceptedCount: "Accepted",
-      declinedCount: "Declined",
-      requested: "Requested",
-      accepted: "Accepted",
-      declined: "Declined",
-      accept: "Accept",
-      decline: "Decline",
+      eyebrow: "BOOKING MANAGEMENT",
+      heading: admin ? "All booking requests" : provider ? "Customer bookings" : "My bookings",
+      intro: admin ? "Manage bookings across ApanaSphere." : provider ? "Review and manage customer requests." : "Track and manage your service bookings.",
+      all: "All", requested: "Requested", accepted: "Accepted",
+      completed: "Completed", declined: "Declined", cancelled: "Cancelled",
+      total: "Total bookings", search: "Search service, provider or booking ID...",
+      customer: "Customer", provider: "Provider", location: "Location",
+      bookingId: "Booking ID", date: "Booking date", price: "Amount",
+      status: "Status", details: "Booking details", view: "View details",
+      accept: "Accept", decline: "Decline", complete: "Mark completed",
+      cancel: "Cancel request", close: "Close", timeline: "Booking timeline",
+      description: "Service details", noResults: "No matching bookings found.",
       empty: "No bookings yet",
-      emptyText: "Your service requests will appear here when someone books a listing."
+      emptyText: "Your service booking requests will appear here.",
+      requestedAt: "Request submitted",
+      updatedAt: "Status updated",
+      confirmCancel: "Are you sure you want to cancel this booking request?",
+      cancelledMessage: "Booking request cancelled.",
+      acceptMessage: "Booking accepted.",
+      declineMessage: "Booking declined.",
+      completeMessage: "Booking marked as completed.",
+      noDescription: "No additional description available."
     },
     hi: {
-      eyebrow: "सेवा गतिविधि",
-      all: "सभी बुकिंग अनुरोध",
-      customer: "ग्राहक अनुरोध",
-      mine: "मेरी बुकिंग",
-      adminText: "मार्केटप्लेस के सभी अनुरोधों पर नज़र रखें।",
-      providerText: "अपनी सेवाओं के अनुरोधों की समीक्षा और अपडेट करें।",
-      userText: "अपने सेवा अनुरोधों का स्टेटस देखें।",
-      customerLabel: "ग्राहक:",
-      providerLabel: "प्रदाता:",
-      bookingId: "बुकिंग ID:",
-      bookingDate: "बुकिंग की तारीख:",
-      location: "स्थान:",
-      total: "कुल बुकिंग",
-      requestedCount: "अनुरोधित",
-      acceptedCount: "स्वीकृत",
-      declinedCount: "अस्वीकृत",
-      requested: "अनुरोधित",
-      accepted: "स्वीकार किया गया",
-      declined: "अस्वीकार किया गया",
-      accept: "स्वीकार करें",
-      decline: "अस्वीकार करें",
+      eyebrow: "बुकिंग मैनेजमेंट",
+      heading: admin ? "सभी बुकिंग अनुरोध" : provider ? "ग्राहकों की बुकिंग" : "मेरी बुकिंग",
+      intro: admin ? "ApanaSphere की सभी बुकिंग मैनेज करें।" : provider ? "ग्राहकों के अनुरोध देखें और मैनेज करें।" : "अपनी सर्विस बुकिंग का स्टेटस देखें।",
+      all: "सभी", requested: "अनुरोधित", accepted: "स्वीकृत",
+      completed: "पूरी हुई", declined: "अस्वीकृत", cancelled: "रद्द",
+      total: "कुल बुकिंग", search: "सर्विस, प्रोवाइडर या बुकिंग ID खोजें...",
+      customer: "ग्राहक", provider: "प्रोवाइडर", location: "स्थान",
+      bookingId: "बुकिंग ID", date: "बुकिंग तारीख", price: "रकम",
+      status: "स्थिति", details: "बुकिंग विवरण", view: "विवरण देखें",
+      accept: "स्वीकार करें", decline: "अस्वीकार करें",
+      complete: "पूरी हुई मार्क करें", cancel: "अनुरोध रद्द करें",
+      close: "बंद करें", timeline: "बुकिंग टाइमलाइन",
+      description: "सर्विस विवरण", noResults: "कोई मिलती-जुलती बुकिंग नहीं मिली।",
       empty: "अभी कोई बुकिंग नहीं है",
-      emptyText: "जब कोई आपकी सेवा बुक करेगा, तो उसका अनुरोध यहाँ दिखाई देगा।"
+      emptyText: "आपकी सर्विस बुकिंग यहाँ दिखाई देगी।",
+      requestedAt: "अनुरोध भेजा गया",
+      updatedAt: "स्थिति अपडेट हुई",
+      confirmCancel: "क्या आप यह बुकिंग अनुरोध रद्द करना चाहते हैं?",
+      cancelledMessage: "बुकिंग अनुरोध रद्द कर दिया गया।",
+      acceptMessage: "बुकिंग स्वीकार कर ली गई।",
+      declineMessage: "बुकिंग अस्वीकार कर दी गई।",
+      completeMessage: "बुकिंग पूरी हुई मार्क कर दी गई।",
+      noDescription: "कोई अतिरिक्त विवरण उपलब्ध नहीं है।"
     },
     gu: {
-      eyebrow: "સેવા પ્રવૃત્તિ",
-      all: "તમામ બુકિંગ વિનંતીઓ",
-      customer: "ગ્રાહકની વિનંતીઓ",
-      mine: "મારું બુકિંગ",
-      adminText: "માર્કેટપ્લેસની તમામ વિનંતીઓ પર નજર રાખો.",
-      providerText: "તમારી સેવાઓ માટેની વિનંતીઓ તપાસો અને અપડેટ કરો.",
-      userText: "તમારી સેવા વિનંતીઓની સ્થિતિ તપાસો.",
-      customerLabel: "ગ્રાહક:",
-      providerLabel: "પ્રોવાઇડર:",
-      bookingId: "બુકિંગ ID:",
-      bookingDate: "બુકિંગ તારીખ:",
-      location: "સ્થળ:",
-      total: "કુલ બુકિંગ",
-      requestedCount: "વિનંતી કરેલ",
-      acceptedCount: "સ્વીકારેલ",
-      declinedCount: "નકારેલ",
-      requested: "વિનંતી કરેલ",
-      accepted: "સ્વીકારેલ",
-      declined: "નકારેલ",
-      accept: "સ્વીકારો",
-      decline: "નકારો",
+      eyebrow: "બુકિંગ મેનેજમેન્ટ",
+      heading: admin ? "તમામ બુકિંગ વિનંતીઓ" : provider ? "ગ્રાહક બુકિંગ" : "મારું બુકિંગ",
+      intro: admin ? "ApanaSphere ની તમામ બુકિંગ મેનેજ કરો." : provider ? "ગ્રાહકોની વિનંતીઓ તપાસો અને મેનેજ કરો." : "તમારી સર્વિસ બુકિંગની સ્થિતિ તપાસો.",
+      all: "બધા", requested: "વિનંતી કરેલ", accepted: "સ્વીકારેલ",
+      completed: "પૂર્ણ", declined: "નકારેલ", cancelled: "રદ",
+      total: "કુલ બુકિંગ", search: "સર્વિસ, પ્રોવાઇડર અથવા બુકિંગ ID શોધો...",
+      customer: "ગ્રાહક", provider: "પ્રોવાઇડર", location: "સ્થળ",
+      bookingId: "બુકિંગ ID", date: "બુકિંગ તારીખ", price: "રકમ",
+      status: "સ્થિતિ", details: "બુકિંગ વિગતો", view: "વિગતો જુઓ",
+      accept: "સ્વીકારો", decline: "નકારો", complete: "પૂર્ણ કરો",
+      cancel: "વિનંતી રદ કરો", close: "બંધ કરો",
+      timeline: "બુકિંગ ટાઇમલાઇન",
+      description: "સર્વિસ વિગતો", noResults: "કોઈ બુકિંગ મળ્યું નથી.",
       empty: "હજુ કોઈ બુકિંગ નથી",
-      emptyText: "જ્યારે કોઈ તમારી સેવા બુક કરશે ત્યારે તેની વિનંતી અહીં દેખાશે."
+      emptyText: "તમારી સર્વિસ બુકિંગ અહીં દેખાશે.",
+      requestedAt: "વિનંતી મોકલાઈ",
+      updatedAt: "સ્થિતિ અપડેટ થઈ",
+      confirmCancel: "શું તમે આ બુકિંગ વિનંતી રદ કરવા માંગો છો?",
+      cancelledMessage: "બુકિંગ વિનંતી રદ થઈ.",
+      acceptMessage: "બુકિંગ સ્વીકારાયું.",
+      declineMessage: "બુકિંગ નકારાયું.",
+      completeMessage: "બુકિંગ પૂર્ણ થયું.",
+      noDescription: "વધારાની કોઈ વિગતો ઉપલબ્ધ નથી."
     }
   };
 
-  const tx = translations[language] || translations.en;
+  const tx = words[language] || words.en;
+
+  const locale =
+    language === "hi" ? "hi-IN" :
+    language === "gu" ? "gu-IN" : "en-IN";
+
+  const getStatus = item => item.status || "Requested";
 
   const statusLabels = {
     Requested: tx.requested,
     Accepted: tx.accepted,
-    Declined: tx.declined
+    Completed: tx.completed,
+    Declined: tx.declined,
+    Cancelled: tx.cancelled
   };
+
+  const formatDate = value => {
+    if (!value) return "—";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString(locale);
+  };
+
+  const statusOptions = [
+    { value: "All", label: tx.all },
+    { value: "Requested", label: tx.requested },
+    { value: "Accepted", label: tx.accepted },
+    { value: "Completed", label: tx.completed },
+    { value: "Declined", label: tx.declined },
+    { value: "Cancelled", label: tx.cancelled }
+  ];
+
+  const filteredBookings = bookings.filter(item => {
+    const status = getStatus(item);
+
+    const matchesStatus =
+      activeFilter === "All" || status === activeFilter;
+
+    const query = searchText.trim().toLowerCase();
+
+    const searchable = [
+      item.title,
+      item.provider,
+      item.customer,
+      item.customerEmail,
+      item.providerEmail,
+      item.city,
+      item.customerAddress,
+      item.customerLandmark,
+      item.id
+    ].join(" ").toLowerCase();
+
+    return matchesStatus && (!query || searchable.includes(query));
+  });
+
+  const stats = [
+    { label: tx.total, count: bookings.length },
+    { label: tx.requested, count: bookings.filter(item => getStatus(item) === "Requested").length },
+    { label: tx.accepted, count: bookings.filter(item => getStatus(item) === "Accepted").length },
+    { label: tx.completed, count: bookings.filter(item => getStatus(item) === "Completed").length },
+    { label: tx.declined, count: bookings.filter(item => getStatus(item) === "Declined").length },
+    { label: tx.cancelled, count: bookings.filter(item => getStatus(item) === "Cancelled").length }
+  ];
+
+  const statusColors = {
+    Requested: { background: "#fff4d9", color: "#946200" },
+    Accepted: { background: "#e8f2ff", color: "#245caa" },
+    Completed: { background: "#e5f5ed", color: "#08734e" },
+    Declined: { background: "#fdeaea", color: "#b33b3b" },
+    Cancelled: { background: "#f1eeee", color: "#686868" }
+  };
+
+  const getTimeline = booking => {
+    if (booking.statusHistory?.length) {
+      return booking.statusHistory;
+    }
+
+    const history = [{
+      status: "Requested",
+      at: booking.createdAt
+    }];
+
+    const current = getStatus(booking);
+
+    if (current !== "Requested") {
+      history.push({
+        status: current,
+        at: booking.statusUpdatedAt || booking.createdAt
+      });
+    }
+
+    return history;
+  };
+
+  function handleAction(booking, status) {
+    if (status === "Cancelled" && !window.confirm(tx.confirmCancel)) {
+      return;
+    }
+
+    onUpdate(booking.id, status);
+    setSelectedBooking(null);
+  }
 
   return (
     <div className="page-stack">
@@ -3424,109 +4503,510 @@ function Bookings({ bookings, admin, provider, onUpdate }) {
       <div className="section-heading">
         <div>
           <span className="eyebrow">{tx.eyebrow}</span>
-
-          <h2>
-            {admin ? tx.all : provider ? tx.customer : tx.mine}
-          </h2>
-
-          <p>
-            {admin
-              ? tx.adminText
-              : provider
-                ? tx.providerText
-                : tx.userText}
-          </p>
+          <h2>{tx.heading}</h2>
+          <p>{tx.intro}</p>
         </div>
       </div>
 
-      {admin && (
-        <div className="admin-booking-summary">
-          <div><span>{tx.total}</span><strong>{bookings.length}</strong></div>
-          <div><span>{tx.requestedCount}</span><strong>{bookings.filter(item => item.status === "Requested").length}</strong></div>
-          <div><span>{tx.acceptedCount}</span><strong>{bookings.filter(item => item.status === "Accepted").length}</strong></div>
-          <div><span>{tx.declinedCount}</span><strong>{bookings.filter(item => item.status === "Declined").length}</strong></div>
-        </div>
-      )}
+      {/* Booking statistics */}
+      <div className="admin-booking-summary">
+        {stats.map(item => (
+          <div key={item.label}>
+            <span>{item.label}</span>
+            <strong>{item.count}</strong>
+          </div>
+        ))}
+      </div>
 
-      {bookings.length ? (
+      {/* Search */}
+      <div style={{
+        display: "flex",
+        gap: 12,
+        flexWrap: "wrap",
+        alignItems: "center"
+      }}>
+        <input
+          type="search"
+          value={searchText}
+          onChange={event => setSearchText(event.target.value)}
+          placeholder={tx.search}
+          style={{
+            flex: "1 1 260px",
+            minWidth: 0,
+            padding: "13px 15px",
+            border: "1px solid var(--border, #dce6e1)",
+            borderRadius: 12,
+            background: "var(--surface, #fff)",
+            color: "var(--text, #263b35)",
+            font: "inherit"
+          }}
+        />
+      </div>
+
+      {/* Status filters */}
+      <div style={{
+        display: "flex",
+        gap: 8,
+        flexWrap: "wrap"
+      }}>
+        {statusOptions.map(option => (
+          <button
+            type="button"
+            key={option.value}
+            className={activeFilter === option.value ? "primary-button" : "subtle-button"}
+            onClick={() => setActiveFilter(option.value)}
+          >
+            {option.label}
+            {" "}
+            {option.value === "All"
+              ? bookings.length
+              : bookings.filter(item => getStatus(item) === option.value).length}
+          </button>
+        ))}
+      </div>
+
+      {/* Booking cards */}
+      {filteredBookings.length > 0 ? (
         <div className={`booking-list ${admin ? "admin-booking-list" : ""}`}>
-          {bookings.map(item => (
-            <article className="booking-row" key={item.id}>
 
-              <div className="booking-icon">
-                <FileText/>
-              </div>
+          {filteredBookings.map(item => {
+            const status = getStatus(item);
+            const canManage = admin || provider;
+            const canCancel = !admin && !provider && status === "Requested";
+            const canComplete = canManage && status === "Accepted";
 
-              <div className="booking-info">
-                <strong>{item.title}</strong>
+            return (
+              <article className="booking-row" key={item.id}>
 
-                {admin ? (
-                  <div className="admin-booking-details">
-                    <span><b>{tx.customerLabel}</b> {item.customer || "—"}{item.customerEmail ? ` · ${item.customerEmail}` : ""}</span>
-                    <span><b>{tx.providerLabel}</b> {item.provider || "—"}{item.providerEmail ? ` · ${item.providerEmail}` : ""}</span>
-                    {item.city && <span><b>{tx.location}</b> {item.city}</span>}
-                    <span><b>{tx.bookingId}</b> {String(item.id).slice(0, 8)}</span>
-                    <span><b>{tx.bookingDate}</b> {new Date(item.createdAt).toLocaleDateString(
-                      language === "hi" ? "hi-IN" : language === "gu" ? "gu-IN" : "en-IN"
-                    )}</span>
-                  </div>
-                ) : (
-                  <span>
-                    {provider
-                      ? `${tx.customerLabel} ${item.customer}`
-                      : `${tx.providerLabel} ${item.provider}`
-                    }
-                    {" · "}
-                    {new Date(item.createdAt).toLocaleDateString(
-                      language === "hi"
-                        ? "hi-IN"
-                        : language === "gu"
-                          ? "gu-IN"
-                          : "en-IN"
-                    )}
-                  </span>
-                )}
-              </div>
-
-              <span className={`booking-status ${item.status.toLowerCase()}`}>
-                {statusLabels[item.status] || item.status}
-              </span>
-
-              {(admin || provider) && item.status === "Requested" && (
-                <div className="booking-buttons">
-
-                  <button
-                    className="approve-button"
-                    onClick={() => onUpdate(item.id, "Accepted")}
-                  >
-                    {tx.accept}
-                  </button>
-
-                  <button
-                    className="danger-button"
-                    onClick={() => onUpdate(item.id, "Declined")}
-                  >
-                    {tx.decline}
-                  </button>
-
+                <div className="booking-icon">
+                  <FileText />
                 </div>
-              )}
 
-            </article>
-          ))}
+                <div className="booking-info">
+                  <strong>{item.title || "Service booking"}</strong>
+
+                  <div className="admin-booking-details">
+                    <span>
+                      <b>{provider ? tx.customer : tx.provider}:</b>{" "}
+                      {provider ? item.customer || "—" : item.provider || "—"}
+                    </span>
+
+                    {item.city && (
+                      <span><b>{tx.location}:</b> {item.city}</span>
+                    )}
+                    {item.customerAddress && (admin || provider || !admin) && (
+                      <span><b>{tx.location === "Location" ? "Home address" : tx.location}:</b> {item.customerAddress}</span>
+                    )}
+
+                    <span>
+                      <b>{tx.date}:</b> {formatDate(item.createdAt)}
+                    </span>
+
+                    <span>
+                      <b>{tx.bookingId}:</b> {String(item.id).slice(0, 8)}
+                    </span>
+
+                    {item.price !== undefined && item.price !== "" && (
+                      <span><b>{tx.price}:</b> {money(item.price)}</span>
+                    )}
+                  </div>
+                </div>
+
+                <span
+                  className={`booking-status ${status.toLowerCase()}`}
+                  style={{
+                    ...statusColors[status],
+                    padding: "7px 11px",
+                    borderRadius: 20,
+                    fontWeight: 700,
+                    whiteSpace: "nowrap"
+                  }}
+                >
+                  {statusLabels[status] || status}
+                </span>
+
+                <div className="booking-buttons" style={{
+                  display: "flex",
+                  gap: 7,
+                  flexWrap: "wrap"
+                }}>
+                  <button
+                    type="button"
+                    className="subtle-button"
+                    onClick={() => setSelectedBooking(item)}
+                  >
+                    {tx.view}
+                  </button>
+
+                  {!admin && !provider && status === "Completed" && (
+                    <button
+                      type="button"
+                      className={item.review ? "subtle-button" : "primary-button"}
+                      onClick={() => {
+                        setReviewRating(5);
+                        setReviewDescription("");
+                        setReviewBooking(item);
+                      }}
+                    >
+                      {item.review
+                        ? (language === "hi" ? "रिव्यू देखें" : language === "gu" ? "રિવ્યૂ જુઓ" : "View feedback")
+                        : (language === "hi" ? "फीडबैक दें ★" : language === "gu" ? "પ્રતિસાદ આપો ★" : "Give Feedback ★")}
+                    </button>
+                  )}
+
+                  {canManage && status === "Requested" && (
+                    <>
+                      <button
+                        type="button"
+                        className="approve-button"
+                        onClick={() => handleAction(item, "Accepted")}
+                      >
+                        {tx.accept}
+                      </button>
+
+                      <button
+                        type="button"
+                        className="danger-button"
+                        onClick={() => handleAction(item, "Declined")}
+                      >
+                        {tx.decline}
+                      </button>
+                    </>
+                  )}
+
+                  {canComplete && (
+                    <button
+                      type="button"
+                      className="approve-button"
+                      onClick={() => handleAction(item, "Completed")}
+                    >
+                      {tx.complete}
+                    </button>
+                  )}
+
+                  {canCancel && (
+                    <button
+                      type="button"
+                      className="danger-button"
+                      onClick={() => handleAction(item, "Cancelled")}
+                    >
+                      {tx.cancel}
+                    </button>
+                  )}
+                </div>
+
+              </article>
+            );
+          })}
+
         </div>
       ) : (
         <EmptyState
           icon={FileText}
-          title={tx.empty}
-          text={tx.emptyText}
+          title={bookings.length ? tx.noResults : tx.empty}
+          text={bookings.length ? tx.noResults : tx.emptyText}
         />
+      )}
+
+      {/* Booking details popup */}
+      {selectedBooking && createPortal(
+        <Modal
+          title={tx.details}
+          onClose={() => setSelectedBooking(null)}
+        >
+          <div style={{
+            padding: 22,
+            display: "grid",
+            gap: 17
+          }}>
+
+            <div>
+              <span className="eyebrow">APANASPHERE BOOKING</span>
+              <h2 style={{ margin: "6px 0" }}>
+                {selectedBooking.title || "Service booking"}
+              </h2>
+              <span
+                className="booking-status"
+                style={{
+                  ...statusColors[getStatus(selectedBooking)],
+                  display: "inline-block",
+                  padding: "7px 12px",
+                  borderRadius: 20,
+                  marginTop: 7
+                }}
+              >
+                {statusLabels[getStatus(selectedBooking)] || getStatus(selectedBooking)}
+              </span>
+            </div>
+
+            <div style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+              gap: 16
+            }}>
+              <div>
+                <small>{tx.bookingId}</small>
+                <strong style={{ display: "block", wordBreak: "break-all" }}>
+                  {selectedBooking.id}
+                </strong>
+              </div>
+
+              <div>
+                <small>{tx.date}</small>
+                <strong style={{ display: "block" }}>
+                  {formatDate(selectedBooking.createdAt)}
+                </strong>
+              </div>
+
+              <div>
+                <small>{tx.customer}</small>
+                <strong style={{ display: "block" }}>
+                  {selectedBooking.customer || "—"}
+                </strong>
+                <small>{selectedBooking.customerEmail || ""}</small>
+              </div>
+
+              <div>
+                <small>{tx.provider}</small>
+                <strong style={{ display: "block" }}>
+                  {selectedBooking.provider || "—"}
+                </strong>
+                <small>{selectedBooking.providerEmail || ""}</small>
+              </div>
+
+              <div>
+                <small>{tx.location} / City</small>
+                <strong style={{ display: "block" }}>
+                  {selectedBooking.city || "—"}
+                </strong>
+              </div>
+
+              <div>
+                <small>Customer home address</small>
+                <strong style={{ display: "block", whiteSpace: "pre-wrap" }}>
+                  {selectedBooking.customerAddress || "Not provided for this booking"}
+                </strong>
+                {selectedBooking.customerLandmark && <small>Landmark: {selectedBooking.customerLandmark}</small>}
+              </div>
+
+              <div>
+                <small>Customer contact</small>
+                <strong style={{ display: "block" }}>{selectedBooking.customerPhone || "—"}</strong>
+              </div>
+
+              <div>
+                <small>Map location</small>
+                {selectedBooking.customerLatitude != null && selectedBooking.customerLongitude != null ? (
+                  <a href={`https://www.google.com/maps?q=${selectedBooking.customerLatitude},${selectedBooking.customerLongitude}`} target="_blank" rel="noreferrer">Open customer location in Google Maps</a>
+                ) : selectedBooking.customerAddress ? (
+                  <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([selectedBooking.customerAddress, selectedBooking.customerLandmark, selectedBooking.city].filter(Boolean).join(", "))}`} target="_blank" rel="noreferrer">Find address in Google Maps</a>
+                ) : <strong style={{ display: "block" }}>—</strong>}
+              </div>
+
+              <div>
+                <small>{tx.price}</small>
+                <strong style={{ display: "block" }}>
+                  {money(selectedBooking.price)}
+                </strong>
+              </div>
+            </div>
+
+            <div>
+              <strong>{tx.description}</strong>
+              <p style={{ lineHeight: 1.6 }}>
+                {selectedBooking.description || tx.noDescription}
+              </p>
+            </div>
+
+            {getStatus(selectedBooking) === "Completed" && !admin && !provider && (
+              <section style={{ padding: 16, border: "1px solid var(--border, #e5ece9)", borderRadius: 14, display: "grid", gap: 12 }}>
+                <h3 style={{ margin: 0 }}>{language === "hi" ? "रेटिंग और फीडबैक" : language === "gu" ? "રેટિંગ અને પ્રતિસાદ" : "Rate this service"}</h3>
+                {selectedBooking.review ? (
+                  <div>
+                    <strong style={{ color: "#d69b16", fontSize: 20 }}>{"★".repeat(Number(selectedBooking.review.rating || 0))}{"☆".repeat(5 - Number(selectedBooking.review.rating || 0))}</strong>
+                    <p style={{ margin: "6px 0 0" }}>{selectedBooking.review.description}</p>
+                    <small style={{ color: "var(--muted, #758780)" }}>{language === "hi" ? "आपका रिव्यू सबमिट हो चुका है।" : language === "gu" ? "તમારો રિવ્યૂ સબમિટ થઈ ગયો છે." : "Your review has been submitted."}</small>
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
+                      {[1, 2, 3, 4, 5].map(value => (
+                        <button key={value} type="button" aria-label={`${value} stars`} onClick={() => setReviewRating(value)} style={{ border: 0, background: "transparent", color: value <= reviewRating ? "#d69b16" : "#aab4af", fontSize: 30, cursor: "pointer", padding: 2 }}>★</button>
+                      ))}
+                    </div>
+                    <textarea value={reviewDescription} onChange={event => setReviewDescription(event.target.value)} maxLength={1000} rows={4} placeholder={language === "hi" ? "अपना अनुभव लिखें..." : language === "gu" ? "તમારો અનુભવ લખો..." : "Write your feedback about this service..."} style={{ width: "100%", boxSizing: "border-box", padding: 12, borderRadius: 10, border: "1px solid var(--border, #dce6e1)", background: "var(--surface, #fff)", color: "var(--text, #263b35)", font: "inherit", resize: "vertical" }} />
+                    <button type="button" className="primary-button" disabled={!reviewDescription.trim()} onClick={() => { onReview(selectedBooking.id, reviewRating, reviewDescription); setSelectedBooking(current => current ? { ...current, review: { rating: reviewRating, description: reviewDescription.trim(), customer: current.customer, hidden: false } } : current); }}>{language === "hi" ? "रिव्यू सबमिट करें" : language === "gu" ? "રિવ્યૂ સબમિટ કરો" : "Submit review"}</button>
+                    <small style={{ color: "var(--muted, #758780)" }}>{language === "hi" ? "एक बुकिंग पर केवल एक रिव्यू दिया जा सकता है।" : language === "gu" ? "એક બુકિંગ માટે માત્ર એક રિવ્યૂ આપી શકાય છે." : "One review is allowed per completed booking."}</small>
+                  </>
+                )}
+              </section>
+            )}
+
+            {/* Booking timeline */}
+            <div>
+              <h3>{tx.timeline}</h3>
+
+              <div style={{
+                display: "grid",
+                gap: 13,
+                paddingLeft: 5
+              }}>
+                {getTimeline(selectedBooking).map((entry, index) => (
+                  <div
+                    key={`${entry.status}-${index}`}
+                    style={{
+                      display: "flex",
+                      gap: 12,
+                      alignItems: "flex-start"
+                    }}
+                  >
+                    <span style={{
+                      width: 11,
+                      height: 11,
+                      marginTop: 5,
+                      borderRadius: "50%",
+                      flexShrink: 0,
+                      background: statusColors[entry.status]?.color || "#087f68"
+                    }} />
+
+                    <div>
+                      <strong>
+                        {statusLabels[entry.status] || entry.status}
+                      </strong>
+                      <small style={{ display: "block", opacity: 0.7 }}>
+                        {formatDate(entry.at)}
+                      </small>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Actions inside details */}
+            <div style={{
+              display: "flex",
+              gap: 8,
+              flexWrap: "wrap"
+            }}>
+              {(admin || provider) && getStatus(selectedBooking) === "Requested" && (
+                <>
+                  <button
+                    type="button"
+                    className="approve-button"
+                    onClick={() => handleAction(selectedBooking, "Accepted")}
+                  >
+                    {tx.accept}
+                  </button>
+                  <button
+                    type="button"
+                    className="danger-button"
+                    onClick={() => handleAction(selectedBooking, "Declined")}
+                  >
+                    {tx.decline}
+                  </button>
+                </>
+              )}
+
+              {(admin || provider) && getStatus(selectedBooking) === "Accepted" && (
+                <button
+                  type="button"
+                  className="approve-button"
+                  onClick={() => handleAction(selectedBooking, "Completed")}
+                >
+                  {tx.complete}
+                </button>
+              )}
+
+              {!admin && !provider && getStatus(selectedBooking) === "Requested" && (
+                <button
+                  type="button"
+                  className="danger-button"
+                  onClick={() => handleAction(selectedBooking, "Cancelled")}
+                >
+                  {tx.cancel}
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="subtle-button"
+                onClick={() => setSelectedBooking(null)}
+              >
+                {tx.close}
+              </button>
+            </div>
+
+          </div>
+        </Modal>,
+        document.body
+      )}
+
+      {reviewBooking && createPortal(
+        <QuickBookingFeedback
+          booking={reviewBooking}
+          language={language}
+          onClose={() => setReviewBooking(null)}
+          onReview={(id, rating, description) => {
+            onReview(id, rating, description);
+            setReviewBooking(null);
+          }}
+          initialRating={reviewRating}
+          initialDescription={reviewDescription}
+          setRating={setReviewRating}
+          setDescription={setReviewDescription}
+        />,
+        document.body
       )}
 
     </div>
   );
 }
 
+
+
+// Quick feedback popup: opens directly from a completed booking card.
+function QuickBookingFeedback({ booking, language, onClose, onReview, initialRating, initialDescription, setRating, setDescription }) {
+  const rating = initialRating;
+  const description = initialDescription;
+  const labels = {
+    en: { title: "Rate this service", intro: "Your booking is complete. Share your experience.", submitted: "Your feedback has already been submitted.", placeholder: "Write your feedback about this service...", submit: "Submit feedback", one: "Only one review is allowed per completed booking.", close: "Close" },
+    hi: { title: "रेटिंग और फीडबैक", intro: "आपकी बुकिंग पूरी हो गई है। अपना अनुभव साझा करें।", submitted: "आपका रिव्यू पहले से सबमिट है।", placeholder: "अपना अनुभव लिखें...", submit: "रिव्यू सबमिट करें", one: "एक बुकिंग पर केवल एक रिव्यू दिया जा सकता है।", close: "बंद करें" },
+    gu: { title: "રેટિંગ અને પ્રતિસાદ", intro: "તમારું બુકિંગ પૂર્ણ થયું છે. તમારો અનુભવ શેર કરો.", submitted: "તમારો રિવ્યૂ પહેલેથી સબમિટ થયો છે.", placeholder: "તમારો અનુભવ લખો...", submit: "રિવ્યૂ સબમિટ કરો", one: "એક બુકિંગ માટે માત્ર એક રિવ્યૂ આપી શકાય છે.", close: "બંધ કરો" }
+  };
+  const tx = labels[language] || labels.en;
+  return (
+    <Modal title={tx.title} onClose={onClose}>
+      <div style={{ padding: 22, display: "grid", gap: 14 }}>
+        <div>
+          <strong>{booking.title || "Service booking"}</strong>
+          <p style={{ margin: "5px 0 0", color: "var(--muted, #758780)" }}>{tx.intro}</p>
+        </div>
+        {booking.review ? (
+          <div>
+            <strong style={{ color: "#d69b16", fontSize: 24 }}>
+              {"★".repeat(Number(booking.review.rating || 0))}
+              {"☆".repeat(5 - Number(booking.review.rating || 0))}
+            </strong>
+            <p style={{ margin: "7px 0" }}>{booking.review.description}</p>
+            <small style={{ color: "var(--muted, #758780)" }}>{tx.submitted}</small>
+          </div>
+        ) : (
+          <>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }} aria-label="Choose a star rating">
+              {[1, 2, 3, 4, 5].map(value => (
+                <button key={value} type="button" aria-label={`${value} stars`} onClick={() => setRating(value)} style={{ border: 0, background: "transparent", color: value <= rating ? "#d69b16" : "#aab4af", fontSize: 34, cursor: "pointer", padding: 2 }}>★</button>
+              ))}
+            </div>
+            <textarea value={description} onChange={event => setDescription(event.target.value)} maxLength={1000} rows={4} placeholder={tx.placeholder} style={{ width: "100%", boxSizing: "border-box", padding: 12, borderRadius: 10, border: "1px solid var(--border, #dce6e1)", background: "var(--surface, #fff)", color: "var(--text, #263b35)", font: "inherit", resize: "vertical" }} />
+            <button type="button" className="primary-button" disabled={!description.trim()} onClick={() => onReview(booking.id, rating, description)}>{tx.submit}</button>
+            <small style={{ color: "var(--muted, #758780)" }}>{tx.one}</small>
+          </>
+        )}
+        <button type="button" className="subtle-button" onClick={onClose}>{tx.close}</button>
+      </div>
+    </Modal>
+  );
+}
 
 function PeopleSearch({ users = [], currentUser, onToggleFollow, onOpenProfile }) {
   const { language } = useLanguage();
@@ -3648,7 +5128,8 @@ function ProfilePage({
   onRestorePost = () => {}, initialSelectedProfileId = null,
   onBackToOwnProfile = () => {}, onLike = () => {},
   openComments = {}, setOpenComments = () => {},
-  commentDrafts = {}, setCommentDrafts = () => {}, onComment = () => {}
+  commentDrafts = {}, setCommentDrafts = () => {}, onComment = () => {},
+  onEditPost = () => {}, onTogglePostSetting = () => {}, onArchivePost = () => {}
 }) {
   const { language } = useLanguage();
   const [showProfileSettings, setShowProfileSettings] = useState(false);
@@ -3657,6 +5138,7 @@ function ProfilePage({
   const [peopleSearch, setPeopleSearch] = useState("");
   const [selectedProfileId, setSelectedProfileId] = useState(null);
   const [selectedPostId, setSelectedPostId] = useState(null);
+  const [openProfilePostMenu, setOpenProfilePostMenu] = useState(null);
   useEffect(() => {
     setSelectedProfileId(initialSelectedProfileId || null);
     setActiveTab("posts");
@@ -3799,7 +5281,15 @@ function ProfilePage({
                 <Avatar person={profileUser} />
                 <div><strong>{post.author || profileUser.name}</strong><small>{post.city || profileUser.city || ""}</small></div>
               </div>
-              {post.image && <img className="profile-post-media" src={post.image} alt={post.text || "Community post"} />}
+              {(post.images?.length ? post.images : (post.image ? [post.image] : [])).length > 0 && (
+                <div className="community-post-photos profile-community-post-photos">
+                  <PostImageCarousel
+                    images={post.images?.length ? post.images : [post.image]}
+                    imagePositions={post.imagePositions || []}
+                    alt={post.text || "Community post photo"}
+                  />
+                </div>
+              )}
               {post.text && <p className="profile-social-post-text">{post.text}</p>}
               <div className="profile-post-meta">
                 <span>{post.hideLikes ? "Likes hidden" : `${post.likes || 0} ${postText.likes}`}</span>
@@ -3834,12 +5324,28 @@ function ProfilePage({
       })() : activeTab === "posts" ? (
         <div className="profile-social-posts">
           {profilePosts.filter(post => !post.archived && !post.moderationRemoved).map(post => (
-            <button type="button" className="profile-grid-tile" id={`profile-post-${post.id}`} key={post.id}
-              onClick={() => setSelectedPostId(post.id)} aria-label="Open post">
-              {post.image ? <img src={post.image} alt={post.text || "Community post"} /> : <span className="profile-grid-text">{post.text || "ApanaSphere post"}</span>}
-              <span className="profile-grid-overlay"><Heart size={15} fill="currentColor" /> {post.hideLikes ? "—" : (post.likes || 0)} <MessageCircle size={15} /> {(post.comments || []).length}</span>
-              {post.images?.length > 1 && <span className="profile-grid-multiple"><Layers size={17}/></span>}
-            </button>
+            <div className="profile-grid-item" id={`profile-post-${post.id}`} key={post.id}>
+              <button type="button" className="profile-grid-tile"
+                onClick={() => { setOpenProfilePostMenu(null); setSelectedPostId(post.id); }} aria-label="Open post">
+                {post.images?.length ? <img src={post.images[0]} alt={post.text || "Community post"} /> : post.image ? <img src={post.image} alt={post.text || "Community post"} /> : <span className="profile-grid-text">{post.text || "ApanaSphere post"}</span>}
+                <span className="profile-grid-overlay"><Heart size={15} fill="currentColor" /> {post.hideLikes ? "—" : (post.likes || 0)} <MessageCircle size={15} /> {(post.comments || []).length}</span>
+                {post.images?.length > 1 && <span className="profile-grid-multiple"><Layers size={17}/></span>}
+              </button>
+              {ownProfile && (
+                <div className="profile-grid-menu-wrap">
+                  <button type="button" className="profile-grid-more" aria-label="Post options" title="Post options"
+                    onClick={event => { event.stopPropagation(); setOpenProfilePostMenu(openProfilePostMenu === post.id ? null : post.id); }}>···</button>
+                  {openProfilePostMenu === post.id && (
+                    <div className="post-dropdown profile-grid-dropdown" onClick={event => event.stopPropagation()}>
+                      <button type="button" onClick={() => { setOpenProfilePostMenu(null); onEditPost(post); }}>✏️ {language === "hi" ? "पोस्ट एडिट करें" : language === "gu" ? "પોસ્ટ એડિટ કરો" : "Edit Post"}</button>
+                      <button type="button" onClick={() => { setOpenProfilePostMenu(null); onTogglePostSetting(post.id, "hideLikes"); }}>❤️ {post.hideLikes ? (language === "hi" ? "लाइक काउंट दिखाएँ" : language === "gu" ? "લાઇક કાઉન્ટ બતાવો" : "Show Like Count") : (language === "hi" ? "लाइक काउंट छिपाएँ" : language === "gu" ? "લાઇક કાઉન્ટ છુપાવો" : "Hide Like Count")}</button>
+                      <button type="button" onClick={() => { setOpenProfilePostMenu(null); onTogglePostSetting(post.id, "commentsDisabled"); }}>💬 {post.commentsDisabled ? (language === "hi" ? "कमेंट चालू करें" : language === "gu" ? "કમેન્ટ ચાલુ કરો" : "Turn On Comments") : (language === "hi" ? "कमेंट बंद करें" : language === "gu" ? "કમેન્ટ બંધ કરો" : "Turn Off Comments")}</button>
+                      <button type="button" onClick={() => { setOpenProfilePostMenu(null); onArchivePost(post.id); }}>📦 {language === "hi" ? "पोस्ट आर्काइव करें" : language === "gu" ? "પોસ્ટ આર્કાઇવ કરો" : "Archive Post"}</button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           ))}
           {!profilePosts.some(post => !post.archived && !post.moderationRemoved) && <p className="profile-follow-empty">{noPostsLabel}</p>}
         </div>
@@ -4426,7 +5932,7 @@ function AdminOverviewInsights({ users = [], services = [], bookings = [] }) {
 
 
 
-function ServiceModeration({ services = [], onStatus, onReport }) {
+function ServiceModeration({ services = [], bookings = [], onModerateReview = () => {}, onStatus, onReport }) {
   const { language } = useLanguage();
   const [activeTab, setActiveTab] = useState("listings");
   const [searchText, setSearchText] = useState("");
@@ -4552,9 +6058,26 @@ function ServiceModeration({ services = [], onStatus, onReport }) {
         <button type="button" style={pillStyle(activeTab === "listings")} onClick={() => setActiveTab("listings")}>{tx.listings}</button>
         <button type="button" style={pillStyle(activeTab === "reported")} onClick={() => { setActiveTab("reported"); setStatusFilter("all"); }}>{tx.reported} ({services.filter(isReported).length})</button>
         <button type="button" style={pillStyle(activeTab === "activity")} onClick={() => setActiveTab("activity")}>{tx.activity} ({activity.length})</button>
+        <button type="button" style={pillStyle(activeTab === "reviews")} onClick={() => setActiveTab("reviews")}>{language === "hi" ? "रिव्यू" : language === "gu" ? "રિવ્યૂ" : "Reviews"} ({bookings.filter(item => item.review).length})</button>
       </div>
 
-      {activeTab === "activity" ? (
+      {activeTab === "reviews" ? (
+        <div className="table-card" style={{ padding: 20, display: "grid", gap: 12 }}>
+          {bookings.filter(item => item.review).length ? bookings.filter(item => item.review).map(item => (
+            <article key={item.id} style={{ padding: 14, border: "1px solid var(--border, #e5ece9)", borderRadius: 12, opacity: item.review.hidden ? 0.7 : 1 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
+                <div><strong>{item.title || "Service"}</strong><div style={{ color: "var(--muted, #758780)", fontSize: 12, marginTop: 4 }}>{item.review.customer || item.customer} → {item.provider}</div></div>
+                <strong style={{ color: "#d69b16" }}>{"★".repeat(Number(item.review.rating || 0))}{"☆".repeat(5 - Number(item.review.rating || 0))}</strong>
+              </div>
+              <p style={{ margin: "10px 0", lineHeight: 1.6 }}>{item.review.description}</p>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <small style={{ color: "var(--muted, #758780)" }}>{item.review.hidden ? "Hidden" : "Visible"} · {item.review.createdAt ? new Date(item.review.createdAt).toLocaleDateString("en-IN") : ""}</small>
+                <button type="button" style={buttonStyle} onClick={() => onModerateReview(item.id, !item.review.hidden)}>{item.review.hidden ? "Restore review" : "Hide review"}</button>
+              </div>
+            </article>
+          )) : <div className="empty-state"><Star size={26}/><p>No reviews submitted yet.</p></div>}
+        </div>
+      ) : activeTab === "activity" ? (
         <div className="table-card" style={{ padding: 20 }}>
           {activity.length ? activity.map(item => (
             <div key={item.id} style={{ display: "flex", justifyContent: "space-between", gap: 16, padding: "14px 0", borderBottom: "1px solid var(--border, #e7ece9)", flexWrap: "wrap" }}>
