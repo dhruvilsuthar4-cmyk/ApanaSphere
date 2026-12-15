@@ -16,6 +16,12 @@ from .password_reset import (
     ResetPasswordView,
 )
 
+from .worker_views import (
+    WorkerApplicationCreateView,
+    MyWorkerApplicationView,
+)
+
+
 urlpatterns = [
     # Authentication
     path("register/", RegisterView.as_view(), name="register"),
@@ -31,4 +37,16 @@ urlpatterns = [
     path("forgot-password/", ForgotPasswordView.as_view(), name="forgot_password"),
     path("verify-otp/", VerifyOTPView.as_view(), name="verify_otp"),
     path("reset-password/", ResetPasswordView.as_view(), name="reset_password"),
+
+    # Worker Applications
+    path(
+        "worker/apply/",
+        WorkerApplicationCreateView.as_view(),
+        name="worker_apply",
+    ),
+    path(
+        "worker/my-applications/",
+        MyWorkerApplicationView.as_view(),
+        name="my_worker_applications",
+    ),
 ]

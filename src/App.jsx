@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import {
@@ -7,7 +7,9 @@ import {
   CircleUserRound, Compass, FileText, Filter, Heart, Home,
   Languages, Layers, LogOut, MapPin, Menu, MessageCircle, Moon, Plus, Search,
   Send, Settings, ShieldCheck, Sparkles, Star, Sun, Users,
-  Wrench, X, Info, Phone, ArrowUpRight, Mail, LockKeyhole, Eye, EyeOff
+  Wrench, X, Info, Phone, ArrowUpRight, Mail, LockKeyhole, Eye, EyeOff,
+  MessageSquareText, MoreHorizontal, Paperclip, Smile,
+  CheckCheck, ArrowLeft, UserRoundPlus, Video, Radio, Camera, Mic, MicOff, StopCircle, UsersRound, Settings2
 } from "lucide-react";
 import ProfileSettings from "./components/profile/ProfileSettings";
 import SavedPosts from "./components/profile/SavedPosts";
@@ -21,6 +23,26 @@ const STORAGE = {
   services: "mic_services_v1",
   bookings: "mic_bookings_v1"
 };
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
+
+async function apiRequest(path, options = {}) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers || {})
+    }
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = data.detail || data.message || Object.entries(data)
+      .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(", ") : value}`)
+      .join(" | ");
+    throw new Error(detail || `Request failed (${response.status}).`);
+  }
+  return data;
+}
 
 const starterUsers = [
   { id: "admin-1", name: "ApanaSphere Admin", email: "admin@mic.local", password: "Admin@123", role: "admin", city: "Gujarat", createdAt: new Date().toISOString() }
@@ -140,12 +162,21 @@ const tx = (en, hi, gu) => {
   () => localStorage.getItem("apanasphere-theme") || "light"
 );
 useEffect(() => {
+  // Apply the selected theme globally, including overlays and portals.
   document.documentElement.setAttribute("data-theme", theme);
+  document.body?.setAttribute("data-theme", theme);
+  document.documentElement.style.colorScheme = theme;
   localStorage.setItem("apanasphere-theme", theme);
 }, [theme]);
 
 function toggleTheme() {
-  setTheme(current => current === "light" ? "dark" : "light");
+  setTheme(current => {
+    const nextTheme = current === "light" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", nextTheme);
+    document.body?.setAttribute("data-theme", nextTheme);
+    document.documentElement.style.colorScheme = nextTheme;
+    return nextTheme;
+  });
 }
   const [users, setUsers] = useState(() => readStore(STORAGE.users, starterUsers));
   const [session, setSession] = useState(() => readStore(STORAGE.session, null));
@@ -188,8 +219,15 @@ const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [openComments, setOpenComments] = useState({});
   const [commentDrafts, setCommentDrafts] = useState({});
   const [serviceForm, setServiceForm] = useState({ title: "", category: "Home services", price: "", city: "", description: "" });
-  const [authForm, setAuthForm] = useState({ name: "", email: "", password: "", role: "user", city: "" });
-  const [bookingService, setBookingService] = useState(null);
+const [authForm, setAuthForm] = useState({
+  name: "",
+  username: "",
+  email: "",
+  password: "",
+  password2: "",
+  role: "user",
+  city: ""
+});  const [bookingService, setBookingService] = useState(null);
 
 const [editingPost, setEditingPost] = useState(null);
 const [editPostText, setEditPostText] = useState("");
@@ -415,39 +453,6 @@ function addNotification(
   });
 }
 
-function publishPost(event) {
-  event.preventDefault();
-  if (!postText.trim() && !postImage) return;
-
-  setPosts(prev => [{
-    id: crypto.randomUUID(),
-    authorId: currentUser.id,
-    author: currentUser.name,
-    role: isProvider ? "Worker" : "User",
-    city: currentUser.city,
-    text: postText.trim(),
-    image: postImage,
-    likes: 0,
-    liked: false,
-    comments: [],
-    hideLikes: false,
-    commentsDisabled: false,
-    archived: false,
-    createdAt: Date.now()
-  }, ...prev]);
-
-  setPostText("");
-  setPostImage("");
-  setShowPost(false);
-  navigate("Community");
-
-  notify(tx(
-    "Your post is now visible in the community.",
-    "आपकी पोस्ट अब कम्युनिटी में दिखाई दे रही है।",
-    "તમારી પોસ્ટ હવે કમ્યુનિટીમાં દેખાઈ રહી છે."
-  ));
-}
-
 function markNotificationRead(id) {
   setNotifications(prev =>
     prev.map(item =>
@@ -495,75 +500,137 @@ function deleteNotification(id) {
     setSearch("");
   }
 
-function submitAuth(event) {
-  event.preventDefault();
-  setAuthError("");
+  async function submitAuth(event) {
+    event.preventDefault();
+    setAuthError("");
 
-  const email = authForm.email.trim().toLowerCase();
+    const username = authForm.username.trim();
+    const email = authForm.email.trim().toLowerCase();
+    const password = authForm.password;
 
-  if (!email || !authForm.password) {
-    return setAuthError("Enter your email and password.");
+    if (!username || !password) {
+      setAuthError("Enter your username and password.");
+      return;
+    }
+
+    if (authMode === "register") {
+      if (!authForm.name.trim()) {
+        setAuthError("Please enter your full name.");
+        return;
+      }
+      if (!email) {
+        setAuthError("Please enter your email address.");
+        return;
+      }
+      if (password !== authForm.password2) {
+        setAuthError("Passwords do not match.");
+        return;
+      }
+    }
+
+    try {
+      if (authMode === "register") {
+        await apiRequest("/api/accounts/register/", {
+          method: "POST",
+          body: JSON.stringify({
+            username,
+            email,
+            password,
+            password2: authForm.password2,
+            display_name: authForm.name.trim(),
+            phone_number: ""
+          })
+        });
+      }
+
+      const tokens = await apiRequest("/api/accounts/login/", {
+        method: "POST",
+        body: JSON.stringify({ username, password })
+      });
+
+      if (!tokens.access) {
+        throw new Error("Login response did not include an access token.");
+      }
+
+      const profile = await apiRequest("/api/accounts/profile/", {
+        headers: { Authorization: `Bearer ${tokens.access}` }
+      });
+
+      const user = {
+        id: profile.id ?? profile.pk ?? username,
+        username: profile.username || username,
+        name: profile.display_name || profile.full_name || profile.username || username,
+        email: profile.email || email,
+        phone_number: profile.phone_number || "",
+        bio: profile.bio || "",
+        avatar: profile.avatar || "",
+        photo: profile.avatar || "",
+        role: profile.is_staff || profile.is_superuser
+          ? "admin"
+          : profile.is_worker
+            ? "services"
+            : "user",
+        city: profile.city || "Not added",
+        state: profile.state || "",
+        district: profile.district || "",
+        pincode: profile.pincode || "",
+        is_verified: Boolean(profile.is_verified),
+        followingIds: [],
+        createdAt: profile.created_at || new Date().toISOString()
+      };
+
+      setPosts(readStore(STORAGE.posts, starterPosts));
+      setServices(readStore(STORAGE.services, starterServices));
+      setUsers(previous => [
+        ...previous.filter(item => String(item.id) !== String(user.id)),
+        user
+      ]);
+      setSession({
+        userId: user.id,
+        access: tokens.access,
+        refresh: tokens.refresh || ""
+      });
+      setAuthForm({
+        name: "",
+        username: "",
+        email: "",
+        password: "",
+        password2: "",
+        role: "user",
+        city: ""
+      });
+      setPage(sharedPostId ? "Community" : user.role === "admin" ? "Overview" : "Community");
+    } catch (error) {
+      setAuthError(error.message || "Unable to connect to the server. Please try again.");
+    }
   }
 
-  if (authMode === "register") {
-    if (!authForm.name.trim()) {
-      return setAuthError("Please enter your name.");
+  async function logout() {
+    const refresh = session?.refresh;
+    if (refresh) {
+      try {
+        await apiRequest("/api/accounts/logout/", {
+          method: "POST",
+          headers: session?.access
+            ? { Authorization: `Bearer ${session.access}` }
+            : {},
+          body: JSON.stringify({ refresh })
+        });
+      } catch (error) {
+        // Clear the local session even if the server logout request fails.
+      }
     }
 
-    if (users.some(user => user.email.toLowerCase() === email)) {
-      return setAuthError("An account with this email already exists.");
-    }
-
-    const user = {
-      id: crypto.randomUUID(),
-      name: authForm.name.trim(),
-      email,
-      password: authForm.password,
-      role: authForm.role,
-      city: authForm.city.trim() || "Not added",
-      followingIds: [],
-      createdAt: new Date().toISOString()
-    };
-
-    setUsers(prev => [...prev, user]);
-    setSession({ userId: user.id });
-    setPage("Community");
-
-  } else {
-    const user = users.find(
-      item =>
-        item.email.toLowerCase() === email &&
-        item.password === authForm.password
-    );
-
-    if (!user) {
-      return setAuthError("Email or password is incorrect.");
-    }
-if (user.blocked) {
-  return setAuthError(
-    "Your account has been blocked. Please contact the administrator."
-  );
-}
-    // Reload shared community data before opening the account
-    setPosts(readStore(STORAGE.posts, starterPosts));
-    setServices(readStore(STORAGE.services, starterServices));
-
-    setSession({ userId: user.id });
-
-    setPage(
-      sharedPostId
-        ? "Community"
-        : user.role === "admin"
-        ? "Overview"
-        : "Community"
-    );
-  }
-}
-
-
-  function logout() {
     setSession(null);
-    setAuthForm({ name: "", email: "", password: "", role: "user", city: "" });
+    setAuthForm({
+      name: "",
+      username: "",
+      email: "",
+      password: "",
+      password2: "",
+      role: "user",
+      city: ""
+    });
     setAuthMode("login");
     setPage("Overview");
   }
@@ -603,7 +670,11 @@ function publishPost(event) {
   setShowPost(false);
 
   navigate("Community");
-  notify("Your post is now visible in the community.");
+  notify(tx(
+    "Your post is now visible in the community.",
+    "आपकी पोस्ट अब कम्युनिटी में दिखाई दे रही है।",
+    "તમારી પોસ્ટ હવે કમ્યુનિટીમાં દેખાઈ રહી છે."
+  ));
 }
 
   function toggleLike(id) {
@@ -916,6 +987,7 @@ const navItems = isAdmin
         { label: "Discover work & services", title: t("discoverWorkServices"), icon: Compass },
         { label: "My work listings", title: t("myWorkListings"), icon: BriefcaseBusiness },
         { label: "Community", title: t("community"), icon: Users },
+        { label: "Messages", title: tx("Messages", "संदेश", "સંદેશા"), icon: MessageSquareText },
         { label: "Search", title: tx("Search", "खोजें", "શોધો"), icon: Search},
        { label: "My bookings", title: t("myBookings"), icon: FileText },
         { label: "Profile", title: t("profile"), icon: CircleUserRound }
@@ -923,6 +995,7 @@ const navItems = isAdmin
     : [
         { label: "Overview", title: t("overview"), icon: Home },
         { label: "Community", title: t("community"), icon: Users },
+        { label: "Messages", title: tx("Messages", "संदेश", "સંદેશા"), icon: MessageSquareText },
         {label: "Search",title: tx("Search", "खोजें", "શોધો"), icon: Search},
        { label: "Discover work & services", title: t("discoverWorkServices"), icon: Compass },
         { label: "My bookings", title: t("myBookings"), icon: FileText },
@@ -960,6 +1033,7 @@ return (
               "Community": t("community"),
               "Discover work & services": t("discover"),
               "Search": tx("Search", "खोजें", "શોધો"),
+              "Messages": tx("Messages", "संदेश", "સંદેશા"),
               "My bookings": t("bookings"),
               "Profile": t("profile"),
               "User management": tx("User management", "यूज़र मैनेजमेंट", "યુઝર મેનેજમેન્ટ"),
@@ -1427,6 +1501,10 @@ return (
   />
 )}
 
+  {page === "Messages" && (
+    <MessagesPage users={users} currentUser={currentUser} onOpenProfile={openMemberProfile} />
+  )}
+
   {page === "Profile" && (
     <ProfilePage
       initialSelectedProfileId={viewedProfileId}
@@ -1576,6 +1654,7 @@ return (
     "Overview": t("overview"),
     "Community": t("community"),
     "Search": tx("Search", "खोजें", "શોધો"),
+    "Messages": tx("Messages", "संदेश", "સંદેશા"),
     "Discover work & services": t("discover"),
     "My bookings": t("bookings"),
     "Profile": t("profile"),
@@ -1926,7 +2005,11 @@ function AuthScreen({ mode, setMode, form, setForm, error, onSubmit }) {
       name: "Full name", enterName: "Enter your name", city: "City", cityHint: "e.g. Surat",
       module: "Choose your module", user: "User – community and bookings",
       work: "Work – offer your services", email: "Email address", password: "Password",
-      emailHint: "you@example.com", passwordHint: "At least 6 characters",
+      emailHint: "you@example.com", username: "Username",
+      usernameHint: "Choose a username", usernameLoginHint: "Enter your username",
+      confirmPassword: "Confirm password", confirmPasswordHint: "Re-enter your password",
+      secureNote: "Sign in with your registered username and password.",
+      passwordHint: "At least 6 characters",
       newUser: "New to ApanaSphere?", existing: "Already have an account?",
       createAccount: "Create an account", admin: "Admin demo access",
       google: "Continue with Google", safe: "Your data is safe with us",
@@ -1942,6 +2025,10 @@ function AuthScreen({ mode, setMode, form, setForm, error, onSubmit }) {
       name: "पूरा नाम", enterName: "अपना नाम लिखें", city: "शहर", cityHint: "जैसे सूरत",
       module: "अपना मॉड्यूल चुनें", user: "यूज़र – समुदाय और बुकिंग", work: "वर्क – अपनी सेवाएँ दें",
       email: "ईमेल पता", password: "पासवर्ड", emailHint: "you@example.com",
+      username: "यूज़रनेम", usernameHint: "यूज़रनेम चुनें",
+      usernameLoginHint: "अपना यूज़रनेम लिखें",
+      confirmPassword: "पासवर्ड की पुष्टि करें", confirmPasswordHint: "पासवर्ड फिर से लिखें",
+      secureNote: "अपने रजिस्टर्ड यूज़रनेम और पासवर्ड से लॉगिन करें।",
       passwordHint: "कम से कम 6 अक्षर", newUser: "ApanaSphere पर नए हैं?",
       existing: "पहले से अकाउंट है?", createAccount: "अकाउंट बनाएँ", admin: "एडमिन डेमो एक्सेस",
       google: "Google से जारी रखें", safe: "आपका डेटा सुरक्षित है",
@@ -1957,6 +2044,10 @@ function AuthScreen({ mode, setMode, form, setForm, error, onSubmit }) {
       name: "પૂરું નામ", enterName: "તમારું નામ લખો", city: "શહેર", cityHint: "જેમ કે સુરત",
       module: "તમારો મોડ્યુલ પસંદ કરો", user: "યુઝર – સમુદાય અને બુકિંગ", work: "વર્ક – તમારી સેવાઓ આપો",
       email: "ઈમેલ સરનામું", password: "પાસવર્ડ", emailHint: "you@example.com",
+      username: "યુઝરનેમ", usernameHint: "યુઝરનેમ પસંદ કરો",
+      usernameLoginHint: "તમારું યુઝરનેમ લખો",
+      confirmPassword: "પાસવર્ડની પુષ્ટિ કરો", confirmPasswordHint: "પાસવર્ડ ફરીથી લખો",
+      secureNote: "તમારા નોંધાયેલા યુઝરનેમ અને પાસવર્ડથી સાઇન ઇન કરો.",
       passwordHint: "ઓછામાં ઓછા 6 અક્ષરો", newUser: "ApanaSphere પર નવા છો?",
       existing: "પહેલેથી એકાઉન્ટ છે?", createAccount: "એકાઉન્ટ બનાવો", admin: "એડમિન ડેમો ઍક્સેસ",
       google: "Google સાથે ચાલુ રાખો", safe: "તમારો ડેટા સુરક્ષિત છે",
@@ -2033,61 +2124,108 @@ function AuthScreen({ mode, setMode, form, setForm, error, onSubmit }) {
               {mode === "register" && (
                 <>
                   <label>{tx.name}
-                    <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })}
-                      placeholder={tx.enterName} required />
+                    <input
+                      value={form.name}
+                      onChange={e => setForm({ ...form, name: e.target.value })}
+                      placeholder={tx.enterName}
+                      autoComplete="name"
+                      required
+                    />
                   </label>
-                  <label>{tx.city}
-                    <input value={form.city} onChange={e => setForm({ ...form, city: e.target.value })}
-                      placeholder={tx.cityHint} />
+                  <label>
+                    <span className="auth-label"><CircleUserRound size={16}/> {tx.username}</span>
+                    <input
+                      type="text"
+                      value={form.username}
+                      onChange={e => setForm({ ...form, username: e.target.value })}
+                      placeholder={tx.usernameHint}
+                      autoComplete="username"
+                      required
+                    />
                   </label>
-                  <label>{tx.module}
-                    <select value={form.role} onChange={e => setForm({ ...form, role: e.target.value })}>
-                      <option value="user">{tx.user}</option>
-                      <option value="services">{tx.work}</option>
-                    </select>
+                  <label>
+                    <span className="auth-label"><Mail size={16}/> {tx.email}</span>
+                    <input
+                      type="email"
+                      value={form.email}
+                      onChange={e => setForm({ ...form, email: e.target.value })}
+                      placeholder={tx.emailHint}
+                      autoComplete="email"
+                      required
+                    />
                   </label>
                 </>
               )}
-              <label>
-                <span className="auth-label"><Mail size={16}/> {tx.email}</span>
-                <input type="email" value={form.email}
-                  onChange={e => setForm({ ...form, email: e.target.value })}
-                  placeholder={tx.emailHint} required />
-              </label>
+
+              {mode === "login" && (
+                <label>
+                  <span className="auth-label"><CircleUserRound size={16}/> {tx.username}</span>
+                  <input
+                    type="text"
+                    value={form.username}
+                    onChange={e => setForm({ ...form, username: e.target.value })}
+                    placeholder={tx.usernameLoginHint}
+                    autoComplete="username"
+                    required
+                  />
+                </label>
+              )}
+
               <label>
                 <span className="auth-label"><LockKeyhole size={16}/> {tx.password}</span>
                 <span className="password-field">
-                  <input type={showPassword ? "text" : "password"} minLength="6"
-                    value={form.password} onChange={e => setForm({ ...form, password: e.target.value })}
-                    placeholder={tx.passwordHint} required />
-                  <button type="button" onClick={() => setShowPassword(value => !value)}
-                    aria-label={showPassword ? "Hide password" : "Show password"}>
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    minLength="6"
+                    value={form.password}
+                    onChange={e => setForm({ ...form, password: e.target.value })}
+                    placeholder={tx.passwordHint}
+                    autoComplete={mode === "login" ? "current-password" : "new-password"}
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(value => !value)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
                     {showPassword ? <EyeOff size={17}/> : <Eye size={17}/>}
                   </button>
                 </span>
               </label>
+
+              {mode === "register" && (
+                <label>
+                  <span className="auth-label"><LockKeyhole size={16}/> {tx.confirmPassword}</span>
+                  <input
+                    type="password"
+                    minLength="6"
+                    value={form.password2}
+                    onChange={e => setForm({ ...form, password2: e.target.value })}
+                    placeholder={tx.confirmPasswordHint}
+                    autoComplete="new-password"
+                    required
+                  />
+                </label>
+              )}
+
               {error && <p className="form-error" role="alert">{error}</p>}
               <button className="primary-button auth-submit" type="submit">
                 {mode === "login" ? tx.signIn : tx.createAccount}<ArrowRight size={17}/>
               </button>
             </form>
 
-            <div className="auth-or"><span/>or<span/></div>
-            <button className="google-auth-button" type="button"
-              onClick={() => setGoogleMessage("Google sign-in is not configured. Please use email and password.")}>
-              <b>G</b> {tx.google}
-            </button>
-            {googleMessage && <p className="auth-google-note" role="status">{googleMessage}</p>}
-
             <p className="auth-switch">
               {mode === "login" ? tx.newUser : tx.existing}{" "}
-              <button type="button" onClick={() => { setGoogleMessage(""); setMode(mode === "login" ? "register" : "login"); }}>
+              <button type="button" onClick={() => {
+                setGoogleMessage("");
+                setMode(mode === "login" ? "register" : "login");
+              }}>
                 {mode === "login" ? tx.createAccount : tx.signIn}
               </button>
             </p>
             <div className="demo-access">
               <ShieldCheck size={17}/>
-              <div><strong>{tx.admin}</strong><span>admin@mic.local · Admin@123</span></div>
+              <div><strong>{tx.safe}</strong><span>{tx.secureNote}</span></div>
             </div>
             <p className="auth-legal">{tx.legal}</p>
           </div>
@@ -2097,7 +2235,7 @@ function AuthScreen({ mode, setMode, form, setForm, error, onSubmit }) {
   );
 }
 
-  function Overview({ user, users, provider, admin, posts, services, bookings, onNavigate, onPost, onList, onBook }) {
+function Overview({ user, users, provider, admin, posts, services, bookings, onNavigate, onPost, onList, onBook }) {
     const { t } = useLanguage();
     const mine = bookings.filter(item => item.customerEmail === user.email || item.provider === user.name);
 
@@ -4703,6 +4841,275 @@ function PostModeration({ posts, onRemove, onRestore }) {
   );
 }
 
+
+function MessagesPage({ users = [], currentUser, onOpenProfile = () => {} }) {
+  const storageKey = `apanasphere_messages_v1_${String(currentUser?.id || currentUser?.username || "member")}`;
+  const [threads, setThreads] = useState(() => readStore(storageKey, []));
+  const [activeThreadId, setActiveThreadId] = useState(() => {
+    const saved = readStore(storageKey, []);
+    return saved[0]?.id || null;
+  });
+  const [searchText, setSearchText] = useState("");
+  const [draft, setDraft] = useState("");
+  const [showNewMessage, setShowNewMessage] = useState(false);
+  const [attachment, setAttachment] = useState("");
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
+
+  useEffect(() => writeStore(storageKey, threads), [storageKey, threads]);
+
+  const contacts = users.filter(person =>
+    String(person.id) !== String(currentUser?.id) &&
+    !person.blocked &&
+    `${person.name || ""} ${person.username || ""} ${person.city || ""}`.toLowerCase().includes(searchText.toLowerCase())
+  );
+  const activeThread = threads.find(thread => thread.id === activeThreadId) || null;
+  const activePerson = activeThread
+    ? users.find(person => String(person.id) === String(activeThread.memberId)) || activeThread.memberSnapshot
+    : null;
+  const visibleThreads = threads.filter(thread => {
+    const person = users.find(item => String(item.id) === String(thread.memberId)) || thread.memberSnapshot;
+    return `${person?.name || ""} ${person?.username || ""} ${thread.messages?.at(-1)?.text || ""}`.toLowerCase().includes(searchText.toLowerCase());
+  }).sort((a, b) => new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0));
+
+  function openThread(person) {
+    let found = threads.find(thread => String(thread.memberId) === String(person.id));
+    if (!found) {
+      found = {
+        id: `local-${currentUser.id}-${person.id}`,
+        memberId: person.id,
+        memberSnapshot: { id: person.id, name: person.name || person.username || "Member", username: person.username || "", city: person.city || "", photo: person.photo || person.avatar || "" },
+        messages: [],
+        updatedAt: new Date().toISOString()
+      };
+      setThreads(previous => [found, ...previous]);
+    }
+    setActiveThreadId(found.id);
+    setShowNewMessage(false);
+    setSearchText("");
+    setMobileChatOpen(true);
+  }
+
+  function sendMessage(event) {
+    event.preventDefault();
+    if (!activeThread || (!draft.trim() && !attachment)) return;
+    const message = {
+      id: crypto.randomUUID(),
+      senderId: currentUser.id,
+      text: draft.trim(),
+      image: attachment,
+      createdAt: new Date().toISOString(),
+      seen: true
+    };
+    setThreads(previous => previous.map(thread => thread.id === activeThread.id
+      ? { ...thread, messages: [...(thread.messages || []), message], updatedAt: message.createdAt }
+      : thread));
+    setDraft("");
+    setAttachment("");
+  }
+
+  function handleAttachment(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) return;
+    if (file.size > 2 * 1024 * 1024) {
+      window.alert("Please choose an image smaller than 2 MB.");
+      event.target.value = "";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setAttachment(String(reader.result || ""));
+    reader.readAsDataURL(file);
+    event.target.value = "";
+  }
+
+  function deleteThread() {
+    if (!activeThread) return;
+    setThreads(previous => previous.filter(thread => thread.id !== activeThread.id));
+    setActiveThreadId(null);
+    setMobileChatOpen(false);
+  }
+
+  const formatTime = value => value ? new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+  const formatDate = value => value ? new Date(value).toLocaleDateString([], { day: "numeric", month: "short" }) : "";
+  const displayName = person => person?.name || person?.username || "ApanaSphere Member";
+  const photoOf = person => person?.photo || person?.avatar || "";
+
+  return (
+    <section className={`messages-page ${mobileChatOpen ? "chat-open" : ""}`}>
+      <aside className="messages-inbox">
+        <div className="messages-inbox-head">
+          <div>
+            <span className="eyebrow">APANASPHERE CHAT</span>
+            <h2>Messages</h2>
+            <p>Connect with people in your community.</p>
+          </div>
+          <button type="button" className="messages-new-button" onClick={() => setShowNewMessage(true)} aria-label="New message" title="New message"><UserRoundPlus size={19}/></button>
+        </div>
+        <label className="messages-search"><Search size={17}/><input value={searchText} onChange={event => setSearchText(event.target.value)} placeholder="Search people or chats..." /></label>
+        <div className="messages-list-heading"><strong>Chats</strong><span>{threads.length}</span></div>
+        <div className="messages-thread-list">
+          {visibleThreads.map(thread => {
+            const person = users.find(item => String(item.id) === String(thread.memberId)) || thread.memberSnapshot;
+            const last = thread.messages?.at(-1);
+            return <button type="button" key={thread.id} className={`messages-thread ${activeThreadId === thread.id ? "active" : ""}`} onClick={() => { setActiveThreadId(thread.id); setMobileChatOpen(true); }}>
+              <span className="messages-avatar">{photoOf(person) ? <img src={photoOf(person)} alt=""/> : displayName(person).slice(0,1).toUpperCase()}<i/></span>
+              <span className="messages-thread-copy"><strong>{displayName(person)}</strong><small>{last?.text || (last?.image ? "Photo" : "Start a conversation")}</small></span>
+              <span className="messages-thread-meta"><small>{last ? formatTime(last.createdAt) : ""}</small>{last?.senderId === currentUser.id && <CheckCheck size={14}/>}</span>
+            </button>;
+          })}
+          {!visibleThreads.length && <div className="messages-empty-list"><MessageCircle size={25}/><strong>No chats yet</strong><span>Start a conversation with someone from your community.</span><button type="button" onClick={() => setShowNewMessage(true)}>New message</button></div>}
+        </div>
+        <div className="messages-local-note">Messages are saved on this device in this frontend preview. Server delivery will be added with the Django messaging backend.</div>
+      </aside>
+
+      <div className="messages-conversation">
+        {activeThread && activePerson ? <>
+          <header className="messages-chat-head">
+            <button type="button" className="messages-back-button" onClick={() => setMobileChatOpen(false)} aria-label="Back to chats"><ArrowLeft size={19}/></button>
+            <button type="button" className="messages-person-button" onClick={() => onOpenProfile(activePerson.id)}>
+              <span className="messages-avatar">{photoOf(activePerson) ? <img src={photoOf(activePerson)} alt=""/> : displayName(activePerson).slice(0,1).toUpperCase()}<i/></span>
+              <span><strong>{displayName(activePerson)}</strong><small>{activePerson.city || "ApanaSphere member"}</small></span>
+            </button>
+            <div className="messages-chat-actions"><button type="button" title="Voice call (coming soon)" onClick={() => window.alert("Voice calling will be available in a future update.")}><Phone size={18}/></button><button type="button" title="Video call (coming soon)" onClick={() => window.alert("Video calling will be available in a future update.")}><Video size={18}/></button><button type="button" title="Delete conversation" onClick={deleteThread}><MoreHorizontal size={20}/></button></div>
+          </header>
+          <div className="messages-chat-body">
+            <div className="messages-profile-intro"><span className="messages-avatar messages-avatar-large">{photoOf(activePerson) ? <img src={photoOf(activePerson)} alt=""/> : displayName(activePerson).slice(0,1).toUpperCase()}</span><strong>{displayName(activePerson)}</strong><small>@{activePerson.username || "member"} · ApanaSphere</small><button type="button" onClick={() => onOpenProfile(activePerson.id)}>View profile</button></div>
+            {(activeThread.messages || []).map((message, index) => <div key={message.id} className={`messages-line ${String(message.senderId) === String(currentUser.id) ? "mine" : "theirs"}`}>
+              <div className="messages-bubble">{message.image && <img className="messages-attachment" src={message.image} alt="Shared attachment"/>}{message.text && <p>{message.text}</p>}<small>{formatTime(message.createdAt)}{String(message.senderId) === String(currentUser.id) && <span>{message.seen ? " · Seen" : " · Sent"}</span>}</small></div>
+            </div>)}
+            {!activeThread.messages?.length && <div className="messages-first-hint"><MessageSquareText size={25}/><strong>Say hello to {displayName(activePerson).split(" ")[0]}</strong><span>This is the beginning of your conversation.</span></div>}
+          </div>
+          <form className="messages-composer" onSubmit={sendMessage}>
+            {attachment && <div className="messages-attachment-preview"><img src={attachment} alt="Attachment preview"/><button type="button" onClick={() => setAttachment("")} aria-label="Remove attachment"><X size={15}/></button></div>}
+            <label className="messages-attach-button" title="Attach an image"><Paperclip size={19}/><input type="file" accept="image/*" onChange={handleAttachment}/></label>
+            <input value={draft} onChange={event => setDraft(event.target.value)} placeholder="Write a message..." aria-label="Write a message" />
+            <button type="button" className="messages-emoji-button" title="Emoji" onClick={() => setDraft(value => `${value}😊`)}><Smile size={19}/></button>
+            <button type="submit" className="messages-send-button" disabled={!draft.trim() && !attachment} aria-label="Send message"><Send size={18}/></button>
+          </form>
+        </> : <div className="messages-welcome"><div className="messages-welcome-icon"><MessageSquareText size={34}/></div><h2>Your messages</h2><p>Send a message to start a conversation and build connections.</p><button type="button" className="primary-button" onClick={() => setShowNewMessage(true)}> <UserRoundPlus size={17}/> New message</button></div>}
+      </div>
+
+      {showNewMessage && <div className="messages-modal-backdrop" onMouseDown={event => event.target === event.currentTarget && setShowNewMessage(false)}><section className="messages-new-modal"><header><div><strong>New message</strong><small>Choose someone to chat with</small></div><button type="button" onClick={() => setShowNewMessage(false)} aria-label="Close"><X size={19}/></button></header><label className="messages-search"><Search size={17}/><input autoFocus value={searchText} onChange={event => setSearchText(event.target.value)} placeholder="Search members..."/></label><div className="messages-contact-list">{contacts.map(person => <button type="button" key={person.id} onClick={() => openThread(person)}><span className="messages-avatar">{photoOf(person) ? <img src={photoOf(person)} alt=""/> : displayName(person).slice(0,1).toUpperCase()}</span><span><strong>{displayName(person)}</strong><small>{person.city || person.username || "ApanaSphere member"}</small></span><MessageCircle size={17}/></button>)}{!contacts.length && <p>No other member is available in this local preview yet. Once the members directory API is connected, registered ApanaSphere users will appear here.</p>}</div></section></div>}
+    </section>
+  );
+}
+
+function LivePage({ currentUser }) {
+  const videoRef = useRef(null);
+  const [stream, setStream] = useState(null);
+  const [isLive, setIsLive] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [title, setTitle] = useState("");
+  const [privacy, setPrivacy] = useState("public");
+  const [error, setError] = useState("");
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    if (videoRef.current && stream) videoRef.current.srcObject = stream;
+  }, [stream]);
+
+  useEffect(() => {
+    if (!isLive) return undefined;
+    const timer = window.setInterval(() => setElapsed(value => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [isLive]);
+
+  useEffect(() => () => {
+    if (stream) stream.getTracks().forEach(track => track.stop());
+  }, [stream]);
+
+  async function startLivePreview() {
+    setError("");
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("Camera access is not supported here. Open the site using HTTPS or localhost in a supported browser.");
+      return;
+    }
+    try {
+      const media = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user" },
+        audio: true
+      });
+      setStream(media);
+      setIsLive(true);
+      setElapsed(0);
+    } catch (err) {
+      setError(err?.name === "NotAllowedError"
+        ? "Camera or microphone permission was denied. Allow access in your browser settings and try again."
+        : "Could not start the camera. Check that it is connected and not being used by another app.");
+    }
+  }
+
+  function stopLivePreview() {
+    if (stream) stream.getTracks().forEach(track => track.stop());
+    setStream(null);
+    setIsLive(false);
+    setIsMuted(false);
+    setElapsed(0);
+  }
+
+  function toggleMute() {
+    const next = !isMuted;
+    stream?.getAudioTracks().forEach(track => { track.enabled = !next; });
+    setIsMuted(next);
+  }
+
+  const time = `${String(Math.floor(elapsed / 60)).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`;
+  const name = currentUser?.name || currentUser?.username || "ApanaSphere Member";
+
+  return (
+    <section className="live-page">
+      <div className="live-page-heading">
+        <div>
+          <span className="eyebrow">APANASPHERE LIVE</span>
+          <h2>Go Live</h2>
+          <p>Connect with your community through a live video session.</p>
+        </div>
+        <span className="live-no-reels"><Radio size={15}/> Live video only</span>
+      </div>
+
+      <div className="live-layout">
+        <div className="live-preview-card">
+          <div className="live-video-stage">
+            {stream ? <video ref={videoRef} autoPlay muted playsInline /> : (
+              <div className="live-camera-placeholder">
+                <span><Camera size={36}/></span>
+                <strong>Your camera preview</strong>
+                <small>Camera will start when you select Go Live.</small>
+              </div>
+            )}
+            {isLive && <div className="live-status-pill"><i/> LIVE <span>{time}</span></div>}
+            {isLive && <div className="live-host-label"><span className="live-host-avatar">{name.slice(0, 1).toUpperCase()}</span><span><strong>{name}</strong><small>Hosting on ApanaSphere</small></span></div>}
+          </div>
+          <div className="live-preview-actions">
+            {isLive ? (
+              <>
+                <button type="button" className="live-control-button" onClick={toggleMute}>{isMuted ? <MicOff size={18}/> : <Mic size={18}/>} {isMuted ? "Unmute" : "Mute"}</button>
+                <button type="button" className="live-end-button" onClick={stopLivePreview}><StopCircle size={18}/> End live</button>
+              </>
+            ) : (
+              <button type="button" className="live-start-button" onClick={startLivePreview}><Radio size={18}/> Go Live</button>
+            )}
+          </div>
+          {error && <p className="live-error" role="alert">{error}</p>}
+        </div>
+
+        <aside className="live-setup-card">
+          <div className="live-setup-heading"><span><Settings2 size={18}/></span><div><strong>Live setup</strong><small>Prepare your session</small></div></div>
+          <label className="live-field-label">Live title</label>
+          <input className="live-title-input" value={title} onChange={event => setTitle(event.target.value)} placeholder="What would you like to share?" maxLength={90} disabled={isLive}/>
+          <label className="live-field-label">Who can view?</label>
+          <select className="live-privacy-select" value={privacy} onChange={event => setPrivacy(event.target.value)} disabled={isLive}>
+            <option value="public">Everyone</option>
+            <option value="followers">Followers only</option>
+          </select>
+          <div className="live-info-row"><UsersRound size={17}/><span><strong>Audience</strong><small>{privacy === "public" ? "Public session" : "Followers only"}</small></span></div>
+          <div className="live-info-row"><Camera size={17}/><span><strong>Camera & microphone</strong><small>Browser permission required</small></span></div>
+          <div className="live-preview-warning"><Info size={17}/><p><strong>Frontend preview only</strong> — this currently opens your camera on this device. Other users cannot watch yet. Real multi-user broadcasting, comments and live notifications require a streaming service and Django backend integration.</p></div>
+        </aside>
+      </div>
+    </section>
+  );
+}
 
 function EmptyState({ icon: Icon, title, text, action }) {
   return (

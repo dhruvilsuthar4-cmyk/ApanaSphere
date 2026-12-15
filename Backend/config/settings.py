@@ -18,6 +18,7 @@ ALLOWED_HOSTS = [
     "127.0.0.1",
 ]
 
+
 # Applications
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -26,12 +27,18 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-     "rest_framework_simplejwt.token_blacklist",
+
+    "rest_framework_simplejwt.token_blacklist",
     "rest_framework",
     "corsheaders",
 
+    # ApanaSphere Apps
     "apps.accounts.apps.AccountsConfig",
+    "apps.social.apps.SocialConfig",
+    "apps.work.apps.WorkConfig",
 ]
+
+# Middleware
 
 # Middleware
 MIDDLEWARE = [
@@ -134,7 +141,6 @@ STATIC_URL = "static/"
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
-# Email
 # Email Configuration
 EMAIL_BACKEND = os.getenv(
     "EMAIL_BACKEND",
@@ -152,4 +158,3 @@ DEFAULT_FROM_EMAIL = os.getenv(
     "DEFAULT_FROM_EMAIL",
     EMAIL_HOST_USER
 )
-
