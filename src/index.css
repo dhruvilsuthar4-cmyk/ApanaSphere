@@ -1872,6 +1872,9 @@ body,
   }
 }
 
+/* =========================================
+   APANASPHERE - COMPLETE BLACK MODE FIX
+========================================= */
 
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -2397,6 +2400,10 @@ body,
     border-color .2s ease;
 }
 
+/* =========================================
+   APANASPHERE - DARK MODE BUTTON VISIBILITY FIX
+========================================= */
+
 :root[data-theme="dark"] {
   --ink: #edf7f2;
   --muted: #b4c5bd;
@@ -2851,78 +2858,220 @@ body,
 :root[data-theme="dark"] select {
   transition: background-color .2s ease, color .2s ease, border-color .2s ease;
 }
-.work-filter-bar {
-  display: grid;
-  grid-template-columns: minmax(180px, 2fr) repeat(3, minmax(130px, 1fr));
-  align-items: center;
-  gap: 12px;
+
+/* ==========================================================
+   APANASPHERE — REFERENCE LOGIN SCREEN (GREEN / WHITE)
+   Appended overrides: existing dashboard styles stay intact.
+   ========================================================== */
+.redesigned-auth {
+  min-height: 100vh; display: flex; flex-direction: column;
+  padding: 14px clamp(14px, 3.6vw, 56px) 0;
+  background: #effaf6;
+  background-image: radial-gradient(circle at 8% 35%, #c9f1e2, transparent 28%), radial-gradient(circle at 92% 80%, #d8f4e9, transparent 25%);
+}
+.auth-topnav {
+  min-height: 66px; display: grid; grid-template-columns: 1fr 1.4fr 1fr; align-items: center; gap: 15px;
+  padding: 7px 24px; border: 1px solid #e1f0e9; border-radius: 19px; background: #ffffffed;
+  box-shadow: 0 8px 28px #0b61400b; position: relative; z-index: 3;
+}
+.auth-nav-brand img { width: 175px; height: 52px; object-fit: contain; }
+.auth-topnav nav { display: flex; align-items: center; justify-content: center; gap: clamp(15px, 3vw, 42px); }
+.auth-topnav nav a { display: flex; align-items: center; gap: 8px; padding: 13px 5px; color: #30483e; font-size: 12px; font-weight: 700; text-decoration: none; white-space: nowrap; }
+.auth-topnav nav a.active { color: #087b5b; border-bottom: 2px solid #159b77; }
+.auth-get-started { justify-self: end; display: flex; align-items: center; gap: 10px; padding: 12px 19px; border: 0; border-radius: 28px; color: white; background: #087b5b; font-size: 12px; font-weight: 800; cursor: pointer; }
+.auth-main { flex: 1; min-height: calc(100vh - 94px); display: grid; grid-template-columns: minmax(0, 1.28fr) minmax(400px, .72fr); gap: clamp(22px, 4vw, 60px); align-items: stretch; }
+.redesigned-story { min-height: calc(100vh - 94px); position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: center; padding: 35px clamp(16px, 3vw, 46px) 75px; color: #123a2c; }
+.redesigned-story:before { content: ""; position: absolute; width: 600px; height: 600px; border-radius: 50%; background: linear-gradient(135deg, #dff9ef, #b9ead9); left: -330px; top: -310px; opacity: .85; }
+.redesigned-story .auth-story-copy { width: min(100%, 620px); position: relative; z-index: 1; }
+.auth-hero-brand { margin: 0 0 clamp(30px, 5vh, 55px); text-align: center; max-width: 470px; }
+.auth-hero-brand img { width: 190px; height: 125px; margin: auto; object-fit: contain; }
+.auth-hero-brand p { margin: 0; color: #08785a; font-size: 14px; font-weight: 700; }
+.auth-hero-brand p b { padding: 0 5px; color: #159b77; }
+.redesigned-story .eyebrow { color: #08785a; }
+.redesigned-story .auth-story-copy h1 { max-width: 600px; margin: 17px 0 15px; color: #10251f; font-size: clamp(36px, 4.2vw, 58px); line-height: 1.12; letter-spacing: -2.1px; }
+.redesigned-story .auth-story-copy h1 em { color: #078a66; font-style: normal; }
+.redesigned-story .auth-story-copy > p { max-width: 480px; color: #425c51; font-size: 15px; line-height: 1.65; }
+.redesigned-story .auth-feature-row { display: flex; flex-wrap: wrap; gap: 13px; margin-top: 26px; }
+.redesigned-story .auth-feature-row span { display: flex; align-items: center; gap: 8px; padding: 12px 15px; border: 1px solid #d5e9df; border-radius: 12px; background: #ffffffd9; color: #12694f; font-size: 12px; box-shadow: 0 6px 18px #15583d0b; }
+.auth-phone-wrap { position: absolute; z-index: 1; right: 2%; top: 19%; width: 210px; height: 410px; display: grid; place-items: center; transform: rotate(7deg); }
+.auth-phone { width: 180px; height: 370px; padding: 40px 12px 16px; border: 7px solid #152c2b; border-radius: 34px; background: linear-gradient(180deg, #f8fffb, #d9f2e7); box-shadow: 0 25px 45px #124a3430; display: flex; flex-direction: column; align-items: center; gap: 12px; position: relative; }
+.phone-notch { position: absolute; top: 7px; left: 50%; transform: translateX(-50%); width: 72px; height: 15px; border-radius: 12px; background: #152c2b; }
+.phone-logo { width: 52px; height: 52px; display: grid; place-items: center; border-radius: 50%; color: white; background: #07865f; font-size: 35px; font-weight: 800; }
+.phone-card { width: 100%; min-height: 76px; border-radius: 13px; background: white; display: grid; place-items: center; align-content: center; gap: 3px; color: #087a59; box-shadow: 0 5px 14px #0b68400d; }
+.phone-card svg { width: 23px; height: 23px; }
+.phone-card b { color: #153b2e; font-size: 12px; }
+.phone-card small { color: #60766c; font-size: 9px; }
+.phone-card.mint { background: #e3f8ef; }
+.phone-rays { position: absolute; top: 5%; left: 1%; display: flex; gap: 10px; transform: rotate(-30deg); }
+.phone-rays i { display: block; width: 8px; height: 29px; border-radius: 10px; background: #19a77b; }
+.auth-skyline { position: absolute; bottom: 43px; left: 0; right: 0; height: 65px; overflow: hidden; color: #55b995; font-size: 54px; letter-spacing: -9px; white-space: nowrap; opacity: .58; border-bottom: 9px solid #168c6a; }
+.redesigned-story .auth-story-foot { position: absolute; bottom: 17px; left: clamp(16px, 3vw, 46px); right: clamp(16px, 3vw, 46px); z-index: 2; display: flex; justify-content: space-between; gap: 10px; color: #3c7760; font-size: 10px; }
+.redesigned-panel { min-height: calc(100vh - 94px); padding: 16px 0; background: transparent; display: grid; place-items: center; }
+.redesigned-card { width: min(100%, 470px); padding: 24px clamp(22px, 3vw, 38px); border: 1px solid #e5eee9; border-radius: 25px; background: #ffffffed; box-shadow: 0 16px 45px #164d3510; }
+.auth-card-logo { display: flex; justify-content: center; margin-bottom: 10px; }
+.auth-card-logo img { width: 155px; height: 100px; object-fit: contain; }
+.redesigned-card > .eyebrow { display: flex; justify-content: center; color: #71857b; font-size: 9px; }
+.redesigned-card h2 { margin: 8px 0 5px; text-align: center; color: #10271f; font-size: 27px; letter-spacing: -.9px; }
+.redesigned-card .auth-subtitle { margin: 0 0 21px; text-align: center; color: #697b72; font-size: 13px; }
+.redesigned-form { display: grid; gap: 13px; }
+.redesigned-form label { display: grid; gap: 7px; color: #263e34; font-size: 12px; }
+.auth-label { display: flex; align-items: center; gap: 8px; }
+.auth-label svg { color: #36584a; }
+.redesigned-form input, .redesigned-form select { width: 100%; min-height: 43px; padding: 11px 14px; border: 1px solid #dce7e1; border-radius: 13px; background: #f8faf9; color: #203a30; font-size: 12px; box-sizing: border-box; }
+.password-field { position: relative; display: block; }
+.password-field input { padding-right: 45px; }
+.password-field button { position: absolute; top: 50%; right: 13px; transform: translateY(-50%); display: grid; place-items: center; padding: 3px; border: 0; background: transparent; color: #6b8075; cursor: pointer; }
+.redesigned-card .auth-submit { width: 100%; min-height: 45px; margin-top: 4px; border-radius: 13px; background: linear-gradient(90deg, #07815e, #07956e); color: white; font-size: 13px; cursor: pointer; }
+.auth-or { display: flex; align-items: center; gap: 12px; margin: 13px 0; color: #7c8d84; font-size: 11px; }
+.auth-or span { height: 1px; flex: 1; background: #e5ece7; }
+.google-auth-button { width: 100%; min-height: 43px; display: flex; align-items: center; justify-content: center; gap: 10px; border: 1px solid #9dc8b5; border-radius: 13px; background: white; color: #263d33; font-size: 12px; font-weight: 700; cursor: pointer; }
+.google-auth-button b { font-size: 17px; color: #4285f4; }
+.auth-google-note { margin: 8px 0 0; color: #8a6a2d; font-size: 10px; text-align: center; }
+.redesigned-card .auth-switch { margin: 15px 0; text-align: center; font-size: 11px; }
+.redesigned-card .auth-switch button { border: 0; background: transparent; color: #087b5b; font-weight: 800; cursor: pointer; }
+.redesigned-card .demo-access { display: flex; align-items: center; gap: 10px; justify-content: center; padding: 10px; border: 0; border-radius: 12px; background: #eaf8f1; color: #07815e; }
+.redesigned-card .demo-access strong { font-size: 11px; }
+.redesigned-card .demo-access span { display: block; font-size: 9px; }
+.redesigned-card .auth-legal { text-align: center; font-size: 9px; }
+@media (max-width: 1100px) {
+  .auth-phone-wrap { right: -2%; transform: scale(.78) rotate(7deg); transform-origin: center; opacity: .9; }
+  .redesigned-story .auth-story-copy { max-width: 560px; }
+  .redesigned-story .auth-story-copy h1 { max-width: 470px; }
+}
+@media (max-width: 820px) {
+  .redesigned-auth { padding: 10px 10px 0; }
+  .auth-topnav { grid-template-columns: 1fr auto; padding: 7px 13px; }
+  .auth-topnav nav { display: none; }
+  .auth-main { grid-template-columns: 1fr; gap: 0; }
+  .redesigned-story { min-height: auto; padding: 30px 25px 68px; }
+  .redesigned-story .auth-story-copy { max-width: 600px; }
+  .auth-hero-brand { margin: 0 auto 28px; }
+  .auth-phone-wrap { display: none; }
+  .auth-skyline { bottom: 39px; }
+  .redesigned-story .auth-story-foot { bottom: 12px; }
+  .redesigned-panel { min-height: auto; padding: 0 0 25px; }
+  .redesigned-card { margin: 0 auto; }
+}
+@media (max-width: 520px) {
+  .auth-nav-brand img { width: 145px; }
+  .auth-get-started { padding: 10px 13px; font-size: 10px; }
+  .redesigned-story { padding: 25px 15px 62px; }
+  .auth-hero-brand img { width: 150px; height: 95px; }
+  .auth-hero-brand p { font-size: 11px; }
+  .redesigned-story .auth-story-copy h1 { font-size: 37px; letter-spacing: -1.5px; }
+  .redesigned-story .auth-story-copy > p { font-size: 12px; }
+  .redesigned-story .auth-feature-row span { padding: 9px 10px; font-size: 10px; }
+  .redesigned-card { padding: 21px 18px; border-radius: 19px; }
+  .redesigned-card h2 { font-size: 23px; }
 }
 
-.work-filter-bar .filter-select {
-  min-width: 0;
+
+
+/* ==========================================================
+   APANASPHERE — HIGH CONTRAST VISIBILITY PATCH
+   Keep this block at the very end of index.css.
+   Dashboard remains dark green; login form stays light/readable.
+========================================================== */
+
+/* Brand logo files contain dark lettering: give them a light canvas. */
+.brand-lockup,
+.header-brand,
+.auth-brand,
+.auth-mobile-brand {
+  color: #17372c;
+}
+.brand-logo,
+.auth-logo,
+.auth-mobile-brand .auth-logo {
+  background: #f4fbf7;
+  border-radius: 9px;
+  padding: 4px 8px;
 }
 
-.work-filter-bar .filter-select input {
-  width: 100%;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 12px;
+/* DARK DASHBOARD: improve contrast for all common text. */
+:root[data-theme="dark"] .eyebrow,
+:root[data-theme="dark"] .nav-caption,
+:root[data-theme="dark"] .metric-card > span,
+:root[data-theme="dark"] .metric-card > small,
+:root[data-theme="dark"] .action-copy small,
+:root[data-theme="dark"] .preview-copy p,
+:root[data-theme="dark"] .preview-copy > strong small,
+:root[data-theme="dark"] .service-card-body > p,
+:root[data-theme="dark"] .service-provider small,
+:root[data-theme="dark"] .service-card-footer > strong small,
+:root[data-theme="dark"] .section-heading p,
+:root[data-theme="dark"] .profile-mini-copy span,
+:root[data-theme="dark"] .sidebar-note p,
+:root[data-theme="dark"] .sidebar-bottom > small,
+:root[data-theme="dark"] .listing-copy span,
+:root[data-theme="dark"] .booking-info span,
+:root[data-theme="dark"] .profile-about p {
+  color: #c4d6cc !important;
 }
 
-.work-filter-bar .filter-select select {
-  width: 100%;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
+:root[data-theme="dark"] .metric-card > strong,
+:root[data-theme="dark"] .preview-copy > strong,
+:root[data-theme="dark"] .service-card-footer > strong,
+:root[data-theme="dark"] .profile-stat-row strong {
+  color: #f3fbf6 !important;
 }
 
-.work-category-sidebar button {
-  transition: .2s ease;
+:root[data-theme="dark"] .metric-icon,
+:root[data-theme="dark"] .action-icon,
+:root[data-theme="dark"] .listing-icon,
+:root[data-theme="dark"] .booking-icon,
+:root[data-theme="dark"] .service-icon {
+  background: #285541 !important;
+  color: #aaf0d0 !important;
 }
 
-.work-category-sidebar button:hover {
-  transform: translateX(3px);
+:root[data-theme="dark"] .profile-mini {
+  background: #20372c !important;
+  border-color: #496556 !important;
 }
 
-.work-layout .service-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+:root[data-theme="dark"] .hero-copy .light-eyebrow,
+:root[data-theme="dark"] .hero-copy p,
+:root[data-theme="dark"] .service-banner p {
+  color: #e2fff0 !important;
 }
 
-.service-card {
-  transition: transform .25s ease, box-shadow .25s ease;
+:root[data-theme="dark"] .hero-copy h2,
+:root[data-theme="dark"] .service-banner h2 {
+  color: #ffffff !important;
 }
 
-.service-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 12px 28px rgba(20, 70, 48, .10);
+/* Make dashboard brand logo readable even on the dark header. */
+:root[data-theme="dark"] .brand-logo,
+:root[data-theme="dark"] .auth-logo,
+:root[data-theme="dark"] .auth-mobile-brand .auth-logo {
+  background: #f4fbf7 !important;
+  border-radius: 9px;
 }
 
-@media (max-width: 900px) {
-  .work-filter-bar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+/* Login / registration screen: force a clean high-contrast light card
+   even when the dashboard dark-mode preference is enabled. */
+:root[data-theme="dark"] .auth-page {
+  background: #f2f8f5 !important;
+  color: #17372c !important;
 }
 
-@media (max-width: 600px) {
-  .work-filter-bar {
-    grid-template-columns: 1fr;
-  }
+:root[data-theme="dark"] .auth-page .auth-story {
+  color: #ffffff !important;
+  background: linear-gradient(145deg, #075c4c 0%, #087f68 72%, #159b7b 100%) !important;
+}
 
-  .work-layout .service-grid {
-    grid-template-columns: 1fr;
-  }
+:root[data-theme="dark"] .auth-page .auth-story h1,
+:root[data-theme="dark"] .auth-page .auth-story h2,
+:root[data-theme="dark"] .auth-page .auth-story h3,
+:root[data-theme="dark"] .auth-page .auth-story p,
+:root[data-theme="dark"] .auth-page .auth-story .eyebrow,
+:root[data-theme="dark"] .auth-page .auth-story-foot {
+  color: #ffffff !important;
+}
 
-}/* Community post: Follow button before three-dot menu */
+
+/* Community post: Follow button before three-dot menu */
 .post-author {
   display: flex;
   align-items: center;
@@ -3095,3 +3244,416 @@ body,
     flex: 1;
   }
 }
+:root[data-theme="dark"] .auth-page .auth-story .auth-feature-row span {
+  color: #075c4c !important;
+  background: #f1fff8 !important;
+  border-color: #c5e9d8 !important;
+}
+
+:root[data-theme="dark"] .auth-page .auth-panel {
+  background: #f2f8f5 !important;
+}
+
+:root[data-theme="dark"] .auth-page .auth-card {
+  background: #ffffff !important;
+  color: #17372c !important;
+  border: 1px solid #d9e9e0 !important;
+  border-radius: 20px;
+  padding: 28px;
+  box-shadow: 0 18px 50px rgba(12, 65, 46, .12) !important;
+}
+
+:root[data-theme="dark"] .auth-page .auth-card h2,
+:root[data-theme="dark"] .auth-page .auth-card h3,
+:root[data-theme="dark"] .auth-page .auth-card strong,
+:root[data-theme="dark"] .auth-page .auth-form label {
+  color: #17372c !important;
+}
+
+:root[data-theme="dark"] .auth-page .auth-subtitle,
+:root[data-theme="dark"] .auth-page .auth-switch,
+:root[data-theme="dark"] .auth-page .auth-legal {
+  color: #5c7167 !important;
+}
+
+:root[data-theme="dark"] .auth-page .auth-form input,
+:root[data-theme="dark"] .auth-page .auth-form select {
+  color: #17372c !important;
+  background: #f7fbf9 !important;
+  border: 1px solid #cbded3 !important;
+}
+
+:root[data-theme="dark"] .auth-page .auth-form input::placeholder {
+  color: #71857b !important;
+}
+
+:root[data-theme="dark"] .auth-page .auth-switch button {
+  color: #087f68 !important;
+}
+
+:root[data-theme="dark"] .auth-page .demo-access {
+  background: #e6f6ee !important;
+  border: 1px solid #c8e8d7 !important;
+  color: #087f68 !important;
+}
+
+:root[data-theme="dark"] .auth-page .demo-access strong {
+  color: #075c4c !important;
+}
+
+:root[data-theme="dark"] .auth-page .demo-access span {
+  color: #587368 !important;
+}
+
+:root[data-theme="dark"] .auth-page .auth-submit {
+  background: #0b9875 !important;
+  color: #ffffff !important;
+}
+
+/* Redesigned login variant, if this component is used by the app. */
+:root[data-theme="dark"] .redesigned-auth,
+:root[data-theme="dark"] .redesigned-panel {
+  background-color: #effaf6 !important;
+  color: #17372c !important;
+}
+:root[data-theme="dark"] .redesigned-card {
+  background: #ffffff !important;
+  color: #17372c !important;
+  border-color: #d9e9e0 !important;
+}
+:root[data-theme="dark"] .redesigned-card h2,
+:root[data-theme="dark"] .redesigned-card label {
+  color: #17372c !important;
+}
+:root[data-theme="dark"] .redesigned-card .auth-subtitle,
+:root[data-theme="dark"] .redesigned-card .auth-legal {
+  color: #5c7167 !important;
+}
+:root[data-theme="dark"] .redesigned-form input,
+:root[data-theme="dark"] .redesigned-form select {
+  background: #f7fbf9 !important;
+  color: #17372c !important;
+  border-color: #cbded3 !important;
+}
+:root[data-theme="dark"] .redesigned-card .demo-access {
+  background: #e6f6ee !important;
+  color: #087f68 !important;
+}
+:root[data-theme="dark"] .redesigned-card .demo-access strong {
+  color: #075c4c !important;
+}
+
+/* =========================================================
+   APANASPHERE — HIGH VISIBILITY BRAND COLOUR OVERRIDES
+   Added at the end so these colours take priority over older rules.
+========================================================= */
+:root {
+  --green: #008b68;
+  --green-dark: #006b50;
+  --green-deep: #004d3b;
+  --green-soft: #d9f4e8;
+  --green-pale: #edf9f2;
+  --ink: #142b22;
+  --muted: #536b60;
+  --border: #cbded3;
+  --white: #ffffff;
+  --danger: #c62828;
+  --shadow: 0 14px 38px rgba(0, 72, 51, .13);
+}
+
+html, body, #root, .app-shell {
+  min-height: 100%;
+}
+body {
+  background: #f1f7f3;
+  color: #142b22;
+}
+.main-area, .page-content {
+  color: #142b22;
+}
+.sidebar, .topbar, .bottom-nav {
+  background: #ffffff;
+  border-color: #cbded3;
+}
+.brand-mark, .bottom-nav-create {
+  background: #008b68;
+  color: #ffffff;
+}
+.brand-lockup strong, .header-brand strong,
+.topbar-heading h1, .section-heading h2,
+.profile-details h2, .profile-about h3,
+.modal-header h2, .auth-card h2 {
+  color: #142b22;
+}
+.nav-caption, .eyebrow {
+  color: #526d60;
+}
+.nav-link {
+  color: #40594d;
+}
+.nav-link:hover {
+  color: #005b43;
+  background: #e5f5ec;
+}
+.nav-link.active {
+  color: #004d39;
+  background: #d5f1e3;
+  box-shadow: inset 3px 0 0 #008b68;
+}
+.profile-mini, .metric-card, .action-card,
+.preview-card, .service-card, .composer-card,
+.post-card, .aside-card, .table-card,
+.booking-row, .listing-list, .profile-page,
+.modal-card {
+  background: #ffffff;
+  border-color: #cbded3;
+  box-shadow: 0 5px 20px rgba(0, 65, 45, .055);
+}
+.profile-mini, .metric-card, .action-card,
+.preview-card, .service-card, .post-card,
+.aside-card, .booking-row, .listing-row {
+  color: #142b22;
+}
+.metric-card > span, .action-copy small,
+.preview-copy p, .service-card-body > p,
+.listing-copy span, .booking-info span,
+.section-heading p, .profile-about p,
+.auth-subtitle {
+  color: #536b60;
+}
+.metric-card > strong, .action-copy strong,
+.preview-copy h3, .service-card-body h3,
+.listing-copy strong, .booking-info strong {
+  color: #142b22;
+}
+.metric-icon, .action-icon, .listing-icon,
+.booking-icon, .avatar, .empty-state > span {
+  color: #006b50;
+  background: #d9f4e8;
+}
+.primary-button, .auth-submit, .auth-get-started {
+  background: #008b68;
+  color: #ffffff;
+  box-shadow: 0 6px 16px rgba(0, 107, 80, .2);
+}
+.primary-button:hover, .auth-submit:hover,
+.auth-get-started:hover {
+  background: #005f47;
+  color: #ffffff;
+}
+.hero-button {
+  background: #ffffff;
+  color: #005b43;
+}
+.welcome-hero, .service-banner {
+  background: linear-gradient(115deg, #004d3b 0%, #008b68 58%, #18a77d 100%);
+  color: #ffffff;
+}
+.welcome-hero .hero-copy p,
+.service-banner p {
+  color: #e7fff4;
+}
+.status-pill, .booking-status,
+.availability-pill {
+  background: #d9f4e8;
+  color: #005b43;
+}
+.booking-status.requested {
+  background: #fff0c2;
+  color: #795000;
+}
+.booking-status.declined {
+  background: #ffe3e0;
+  color: #a3211b;
+}
+.approve-button {
+  background: #e0f6e9;
+  color: #005b43;
+  border-color: #8bc9a8;
+}
+.danger-button {
+  background: #fff0ef;
+  color: #a3211b;
+  border-color: #efb7b2;
+}
+.top-search, .filter-search, .filter-select,
+.modal-form input, .modal-form textarea,
+.modal-form select, .auth-form input,
+.auth-form select, .comment-form input {
+  background: #f8fcf9;
+  color: #142b22;
+  border-color: #b9d4c5;
+}
+.top-search input, .filter-search input,
+.filter-select select, .modal-form input,
+.modal-form textarea, .modal-form select,
+.auth-form input, .auth-form select {
+  color: #142b22;
+}
+input::placeholder, textarea::placeholder {
+  color: #6b8075;
+  opacity: 1;
+}
+.icon-button {
+  background: #ffffff;
+  color: #315647;
+  border-color: #cbded3;
+}
+.icon-button:hover {
+  background: #d9f4e8;
+  color: #005b43;
+}
+.text-button, .subtle-button,
+.auth-switch button, .language-dropdown button:hover {
+  color: #007554;
+}
+.empty-state {
+  background: #f7fcf8;
+  border-color: #a9cdb8;
+  color: #142b22;
+}
+.empty-state h3 { color: #142b22; }
+.empty-state p { color: #536b60; }
+.auth-page, .auth-panel {
+  background: #f7fbf8;
+}
+.auth-story {
+  background: linear-gradient(145deg, #004d3b, #008b68 72%, #18a77d);
+}
+.auth-story-copy p, .auth-story-foot,
+.auth-brand span, .auth-feature-row span {
+  color: #e7fff4;
+}
+.auth-form label, .modal-form label {
+  color: #294c3d;
+}
+.auth-form input:focus, .auth-form select:focus,
+.modal-form input:focus, .modal-form textarea:focus,
+.modal-form select:focus {
+  border-color: #008b68;
+  box-shadow: 0 0 0 3px rgba(0, 139, 104, .14);
+}
+.post-dropdown, .language-dropdown {
+  background: #ffffff;
+  border-color: #cbded3;
+}
+.post-dropdown button, .language-dropdown button {
+  color: #203d30;
+}
+.post-dropdown button:hover, .language-dropdown button:hover,
+.language-dropdown button.selected {
+  background: #d9f4e8;
+  color: #005b43;
+}
+
+/* Keep the dark theme readable while using the stronger brand green. */
+:root[data-theme="dark"] {
+  --green: #27c995;
+  --green-dark: #62dfb2;
+  --green-deep: #8be9c6;
+  --green-soft: #193f32;
+  --green-pale: #1b3028;
+  --ink: #edf8f2;
+  --muted: #b0c5ba;
+  --border: #385247;
+  --white: #17251f;
+  --shadow: 0 14px 40px rgba(0, 0, 0, .3);
+}
+:root[data-theme="dark"] body,
+:root[data-theme="dark"] .app-shell {
+  background: #101a16;
+  color: #edf8f2;
+}
+:root[data-theme="dark"] .sidebar,
+:root[data-theme="dark"] .topbar,
+:root[data-theme="dark"] .bottom-nav,
+:root[data-theme="dark"] .metric-card,
+:root[data-theme="dark"] .action-card,
+:root[data-theme="dark"] .preview-card,
+:root[data-theme="dark"] .service-card,
+:root[data-theme="dark"] .composer-card,
+:root[data-theme="dark"] .post-card,
+:root[data-theme="dark"] .aside-card,
+:root[data-theme="dark"] .table-card,
+:root[data-theme="dark"] .booking-row,
+:root[data-theme="dark"] .listing-list,
+:root[data-theme="dark"] .listing-row,
+:root[data-theme="dark"] .profile-page,
+:root[data-theme="dark"] .modal-card {
+  background: #17251f;
+  color: #edf8f2;
+  border-color: #385247;
+}
+:root[data-theme="dark"] .nav-link { color: #b0c5ba; }
+:root[data-theme="dark"] .nav-link.active,
+:root[data-theme="dark"] .bottom-nav-item.active {
+  color: #8be9c6;
+  background: #214a3b;
+}
+:root[data-theme="dark"] .primary-button,
+:root[data-theme="dark"] .auth-submit {
+  background: #159d75;
+  color: #ffffff;
+}
+:root[data-theme="dark"] .top-search,
+:root[data-theme="dark"] .filter-search,
+:root[data-theme="dark"] .filter-select,
+:root[data-theme="dark"] .modal-form input,
+:root[data-theme="dark"] .modal-form textarea,
+:root[data-theme="dark"] .modal-form select,
+:root[data-theme="dark"] .auth-form input,
+:root[data-theme="dark"] .auth-form select {
+  background: #203129;
+  color: #edf8f2;
+  border-color: #496457;
+}
+:root[data-theme="dark"] .metric-card > strong,
+:root[data-theme="dark"] .action-copy strong,
+:root[data-theme="dark"] .preview-copy h3,
+:root[data-theme="dark"] .service-card-body h3,
+:root[data-theme="dark"] .listing-copy strong,
+:root[data-theme="dark"] .booking-info strong,
+:root[data-theme="dark"] .section-heading h2,
+:root[data-theme="dark"] .topbar-heading h1 {
+  color: #edf8f2;
+}
+
+@media (max-width: 620px) {
+  .welcome-hero { padding: 25px 20px; }
+  .hero-art { opacity: .72; }
+  .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* ApanaSphere Dark Settings Buttons Fix */
+
+:root[data-theme="dark"] .profile-settings-trigger,
+:root[data-theme="dark"] .ps-container button,
+:root[data-theme="dark"] .ps-header button {
+  background: #17251f !important;
+  color: #ffffff !important;
+  border: 1px solid #385044 !important;
+}
+
+/* Button icons */
+:root[data-theme="dark"] .profile-settings-trigger svg,
+:root[data-theme="dark"] .ps-container button svg,
+:root[data-theme="dark"] .ps-header button svg {
+  color: #ffffff !important;
+  stroke: #ffffff !important;
+}
+
+/* Hover */
+:root[data-theme="dark"] .profile-settings-trigger:hover,
+:root[data-theme="dark"] .ps-container button:hover {
+  background: #087f68 !important;
+  color: #ffffff !important;
+}
+
+/* Settings panel black-green background */
+:root[data-theme="dark"] .ps-container,
+:root[data-theme="dark"] .ps-sidebar,
+:root[data-theme="dark"] .ps-content {
+  background: #101713 !important;
+  color: #edf5f1 !important;
+  border-color: #30443b !important;
+}
+
