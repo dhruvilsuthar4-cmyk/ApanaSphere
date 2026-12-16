@@ -4567,12 +4567,19 @@ img, video, canvas, iframe {
 }
 
 /* Respect users who prefer reduced motion. */
+
+/* Respect users who prefer reduced motion. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     scroll-behavior: auto !important;
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
+  }
+}
+
+/* Listing edit button */
+.listing-row .service-edit-btn {
 
 .listing-row .service-edit-btn {
   display: inline-flex;
@@ -4600,7 +4607,7 @@ img, video, canvas, iframe {
   cursor: pointer;
   transition: all 0.2s ease;
 }
-
+}
 
 .notification-delete-button {
   display: inline-flex;

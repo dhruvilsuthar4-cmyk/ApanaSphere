@@ -1,12 +1,20 @@
 
 from django.db.models import Q
-from rest_framework import generics, permissions
-from rest_framework.exceptions import PermissionDenied
 
-from .models import ServiceCategory, ServiceListing
+from rest_framework import generics, permissions, status
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.response import Response
+
+from .models import (
+    ServiceCategory,
+    ServiceListing,
+    ServiceBooking,
+)
+
 from .serializers import (
     ServiceCategorySerializer,
     ServiceListingSerializer,
+    ServiceBookingSerializer,
 )
 
 
@@ -46,21 +54,19 @@ class ServiceListingListCreateView(generics.ListCreateAPIView):
             category__is_active=True,
         )
 
+        queryset = ServiceListing.objects.select_related(
+            "provider", "category"
+        )
+
         if user.is_authenticated:
             if user.is_staff:
-                return ServiceListing.objects.select_related(
-                    "provider", "category"
-                ).all()
+                return queryset.all()
 
-            return ServiceListing.objects.select_related(
-                "provider", "category"
-            ).filter(
+            return queryset.filter(
                 public_services | Q(provider=user)
             ).distinct()
 
-        return ServiceListing.objects.select_related(
-            "provider", "category"
-        ).filter(public_services)
+        return queryset.filter(public_services)
 
     def perform_create(self, serializer):
         if not self.request.user.is_worker:
@@ -68,7 +74,10 @@ class ServiceListingListCreateView(generics.ListCreateAPIView):
                 "Only registered workers can create service listings."
             )
 
-        serializer.save(provider=self.request.user)
+        serializer.save(
+            provider=self.request.user,
+            approval_status=ServiceListing.ApprovalStatus.PENDING,
+        )
 
 
 class ServiceListingDetailView(
@@ -89,18 +98,184 @@ class ServiceListingDetailView(
             category__is_active=True,
         )
 
+        queryset = ServiceListing.objects.select_related(
+            "provider", "category"
+        )
+
         if user.is_authenticated:
             if user.is_staff:
-                return ServiceListing.objects.select_related(
-                    "provider", "category"
-                ).all()
+                return queryset.all()
 
-            return ServiceListing.objects.select_related(
-                "provider", "category"
-            ).filter(
+            return queryset.filter(
                 public_services | Q(provider=user)
             ).distinct()
 
-        return ServiceListing.objects.select_related(
-            "provider", "category"
-        ).filter(public_services)
+        return queryset.filter(public_services)
+
+    def perform_update(self, serializer):
+        if not (
+            self.request.user.is_staff
+            or serializer.instance.provider_id == self.request.user.id
+        ):
+            raise PermissionDenied(
+                "You cannot update this service listing."
+            )
+
+        serializer.save()
+
+
+# -------------------------------------------------
+# SERVICE BOOKING APIs
+# -------------------------------------------------
+
+class ServiceBookingListCreateView(generics.ListCreateAPIView):
+    serializer_class = ServiceBookingSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+
+        queryset = ServiceBooking.objects.select_related(
+            "customer",
+            "service",
+            "service__provider",
+        )
+
+        if user.is_staff:
+            return queryset
+
+        return queryset.filter(
+            Q(customer=user) | Q(service__provider=user)
+        ).distinct()
+
+    def perform_create(self, serializer):
+        # Serializer.create() automatically sets the customer.
+        serializer.save()
+
+
+class ServiceBookingDetailView(generics.RetrieveUpdateAPIView):
+    serializer_class = ServiceBookingSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+
+        queryset = ServiceBooking.objects.select_related(
+            "customer",
+            "service",
+            "service__provider",
+        )
+
+        if user.is_staff:
+            return queryset
+
+        return queryset.filter(
+            Q(customer=user) | Q(service__provider=user)
+        ).distinct()
+
+    def update(self, request, *args, **kwargs):
+        booking = self.get_object()
+        user = request.user
+
+        new_status = request.data.get("status")
+
+        if not new_status:
+            raise ValidationError({
+                "status": "A booking status is required."
+            })
+
+        valid_statuses = ServiceBooking.BookingStatus.values
+
+        if new_status not in valid_statuses:
+            raise ValidationError({
+                "status": "Invalid booking status."
+            })
+
+        if user.is_staff:
+            raise PermissionDenied(
+                "Admin cannot change booking status through this endpoint."
+            )
+
+        is_customer = booking.customer_id == user.id
+        is_worker = booking.service.provider_id == user.id
+
+        # Customer cancellation
+        if is_customer:
+            if new_status != ServiceBooking.BookingStatus.CANCELLED:
+                raise PermissionDenied(
+                    "Customers can only cancel their own bookings."
+                )
+
+            if booking.status not in [
+                ServiceBooking.BookingStatus.PENDING,
+                ServiceBooking.BookingStatus.ACCEPTED,
+            ]:
+                raise ValidationError({
+                    "status": "This booking cannot be cancelled now."
+                })
+
+            booking.status = ServiceBooking.BookingStatus.CANCELLED
+            booking.cancellation_reason = request.data.get(
+                "cancellation_reason", ""
+            )
+
+            booking.save(update_fields=[
+                "status",
+                "cancellation_reason",
+                "updated_at",
+            ])
+
+        # Worker booking management
+        elif is_worker:
+            if not user.is_worker:
+                raise PermissionDenied(
+                    "Only registered workers can manage bookings."
+                )
+
+            allowed_transitions = {
+                ServiceBooking.BookingStatus.PENDING: [
+                    ServiceBooking.BookingStatus.ACCEPTED,
+                    ServiceBooking.BookingStatus.REJECTED,
+                ],
+                ServiceBooking.BookingStatus.ACCEPTED: [
+                    ServiceBooking.BookingStatus.IN_PROGRESS,
+                ],
+                ServiceBooking.BookingStatus.IN_PROGRESS: [
+                    ServiceBooking.BookingStatus.COMPLETED,
+                ],
+            }
+
+            allowed = allowed_transitions.get(booking.status, [])
+
+            if new_status not in allowed:
+                raise ValidationError({
+                    "status": (
+                        "This status transition is not allowed "
+                        "for the current booking."
+                    )
+                })
+
+            booking.status = new_status
+
+            if "worker_notes" in request.data:
+                booking.worker_notes = request.data.get(
+                    "worker_notes", ""
+                )
+
+            booking.save(update_fields=[
+                "status",
+                "worker_notes",
+                "updated_at",
+            ])
+
+        else:
+            raise PermissionDenied(
+                "You cannot update this booking."
+            )
+
+        serializer = self.get_serializer(booking)
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK
+        )

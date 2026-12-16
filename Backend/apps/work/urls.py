@@ -5,6 +5,8 @@ from .views import (
     ServiceCategoryListView,
     ServiceListingListCreateView,
     ServiceListingDetailView,
+    ServiceBookingListCreateView,
+    ServiceBookingDetailView,
 )
 
 
@@ -25,5 +27,17 @@ urlpatterns = [
         "services/<int:pk>/",
         ServiceListingDetailView.as_view(),
         name="work-service-detail",
+    ),
+
+    path(
+        "bookings/",
+        ServiceBookingListCreateView.as_view(),
+        name="work-booking-list-create",
+    ),
+
+    path(
+        "bookings/<int:pk>/",
+        ServiceBookingDetailView.as_view(),
+        name="work-booking-detail",
     ),
 ]

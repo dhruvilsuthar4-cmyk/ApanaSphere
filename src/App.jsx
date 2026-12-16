@@ -222,18 +222,24 @@ const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [openComments, setOpenComments] = useState({});
   const [commentDrafts, setCommentDrafts] = useState({});
 
-  const [serviceForm, setServiceForm] = useState({ title: "", category: "Home services", price: "", city: "", description: "" });
-const [authForm, setAuthForm] = useState({
-  name: "",
-  username: "",
-  email: "",
-  password: "",
-  password2: "",
-  role: "user",
-  city: ""
-});  const [bookingService, setBookingService] = useState(null);
-
-  const [serviceForm, setServiceForm] = useState({ title: "", category: "Home services", price: "", city: "", description: "", images: [] });
+  const [serviceForm, setServiceForm] = useState({
+    title: "",
+    category: "Home services",
+    price: "",
+    city: "",
+    description: "",
+    images: []
+  });
+  const [authForm, setAuthForm] = useState({
+    name: "",
+    username: "",
+    email: "",
+    password: "",
+    password2: "",
+    role: "user",
+    city: ""
+  });
+  const [bookingService, setBookingService] = useState(null);
   const [editingServiceId, setEditingServiceId] = useState(null);
   const [serviceCropIndex, setServiceCropIndex] = useState(null);
   const [serviceCropZoom, setServiceCropZoom] = useState(1);
@@ -241,8 +247,6 @@ const [authForm, setAuthForm] = useState({
   const [serviceCropY, setServiceCropY] = useState(0);
   const serviceCropDragRef = useRef(null);
   const servicePhotoOrderDragRef = useRef(null);
-  const [authForm, setAuthForm] = useState({ name: "", email: "", password: "", role: "user", city: "" });
-  const [bookingService, setBookingService] = useState(null);
   const [bookingAddressForm, setBookingAddressForm] = useState({ address: "", landmark: "", phone: "", latitude: null, longitude: null });
   const [bookingLocationStatus, setBookingLocationStatus] = useState("");
 
@@ -496,45 +500,7 @@ function addNotification(
   });
 }
 
-<<<<<<< Updated upstream
-=======
-function publishPost(event) {
-  event.preventDefault();
-  if (!postText.trim() && !postImages.length) return;
 
-  setPosts(prev => [{
-    id: crypto.randomUUID(),
-    authorId: currentUser.id,
-    author: currentUser.name,
-    role: isProvider ? "Worker" : "User",
-    city: currentUser.city,
-    text: postText.trim(),
-    image: postImages[0] || "",
-    images: postImages,
-    imagePositions: postImagePositions,
-    likes: 0,
-    liked: false,
-    comments: [],
-    hideLikes: false,
-    commentsDisabled: false,
-    archived: false,
-    createdAt: Date.now()
-  }, ...prev]);
-
-  setPostText("");
-  setPostImages([]);
-  setPostImagePositions([]);
-  setShowPost(false);
-  navigate("Community");
-
-  notify(tx(
-    "Your post is now visible in the community.",
-    "आपकी पोस्ट अब कम्युनिटी में दिखाई दे रही है।",
-    "તમારી પોસ્ટ હવે કમ્યુનિટીમાં દેખાઈ રહી છે."
-  ));
-}
-
->>>>>>> Stashed changes
 function markNotificationRead(id) {
   setNotifications(prev =>
     prev.map(item =>
@@ -1944,7 +1910,7 @@ return (
   />
 )}
   {page === "Discover work & services" && (
-<<<<<<< Updated upstream
+
     <ServicesPage
       services={visibleServices}
       category={category}
@@ -1957,27 +1923,6 @@ return (
       users={users}
       onOpenProfile={openMemberProfile}
     />
-=======
-   <ServicesPage
-  services={visibleServices}
-  bookings={bookings}
-  category={category}
-  setCategory={setCategory}
-  search={search}
-  setSearch={setSearch}
-  locationFilter={locationFilter}
-  setLocationFilter={setLocationFilter}
-  maxPrice={maxPrice}
-  setMaxPrice={setMaxPrice}
-  sortBy={sortBy}
-  setSortBy={setSortBy}
-  onBook={requestBooking}
-  provider={isProvider}
-  onList={openNewServiceForm}
-  users={users}
-  onOpenProfile={openMemberProfile}
-/>
->>>>>>> Stashed changes
   )}
 
   {page === "My work listings" && (
@@ -2899,15 +2844,8 @@ function AuthScreen({ mode, setMode, form, setForm, error, onSubmit }) {
   );
 }
 
-<<<<<<< Updated upstream
-function Overview({ user, users, provider, admin, posts, services, bookings, onNavigate, onPost, onList, onBook }) {
-    const { t } = useLanguage();
-=======
-
-
   function Overview({ user, users, provider, admin, posts, services, bookings, onNavigate, onPost, onList, onBook }) {
     const { language, t } = useLanguage();
->>>>>>> Stashed changes
     const mine = bookings.filter(item => item.customerEmail === user.email || item.provider === user.name);
 
     // Dedicated Work Dashboard: only service-provider accounts see this branch.

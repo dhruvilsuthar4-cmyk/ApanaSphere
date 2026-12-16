@@ -1,4 +1,6 @@
 
+from decimal import Decimal
+
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
@@ -59,7 +61,7 @@ class ServiceListing(models.Model):
     price = models.DecimalField(
         max_digits=10,
         decimal_places=2,
-        validators=[MinValueValidator(0.01)]
+        validators=[MinValueValidator(Decimal("0.01"))]
     )
 
     image = models.ImageField(
@@ -95,3 +97,70 @@ class ServiceListing(models.Model):
 
     def __str__(self):
         return f"{self.title} - {self.provider.username}"
+
+
+class ServiceBooking(models.Model):
+
+    class BookingStatus(models.TextChoices):
+        PENDING = "pending", "Pending"
+        ACCEPTED = "accepted", "Accepted"
+        REJECTED = "rejected", "Rejected"
+        CANCELLED = "cancelled", "Cancelled"
+        IN_PROGRESS = "in_progress", "In Progress"
+        COMPLETED = "completed", "Completed"
+
+    customer = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="service_bookings"
+    )
+
+    service = models.ForeignKey(
+        ServiceListing,
+        on_delete=models.PROTECT,
+        related_name="bookings"
+    )
+
+    # Booking ke waqt service details aur price ka snapshot
+    service_title = models.CharField(max_length=150)
+    agreed_price = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))]
+    )
+
+    scheduled_at = models.DateTimeField()
+
+    address = models.TextField()
+    state = models.CharField(max_length=100)
+    district = models.CharField(max_length=100)
+    city = models.CharField(max_length=100)
+    pincode = models.CharField(max_length=10)
+
+    customer_notes = models.TextField(blank=True)
+    worker_notes = models.TextField(blank=True)
+
+    status = models.CharField(
+        max_length=20,
+        choices=BookingStatus.choices,
+        default=BookingStatus.PENDING
+    )
+
+    cancellation_reason = models.TextField(blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["customer", "status"]),
+            models.Index(fields=["service", "status"]),
+            models.Index(fields=["scheduled_at"]),
+        ]
+
+    def __str__(self):
+        return (
+            f"Booking #{self.id} - "
+            f"{self.service_title} ({self.status})"
+        )

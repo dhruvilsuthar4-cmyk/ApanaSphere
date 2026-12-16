@@ -1,18 +1,18 @@
 
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, transaction
-from django.db.models import Q, Exists, OuterRef
+from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 
 from rest_framework import generics, permissions, status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from .models import Post, Like, Comment, Follow, SavedPost
 from .serializers import (
     PostSerializer,
-    LikeSerializer,
     CommentSerializer,
     FollowSerializer,
     SavedPostSerializer,
@@ -21,15 +21,13 @@ from .serializers import (
 User = get_user_model()
 
 
-# --------------------------------------------------
-# COMMON POST ACCESS
-# --------------------------------------------------
-
 def visible_posts_for(user):
     queryset = Post.objects.filter(is_active=True)
 
     if not user or not user.is_authenticated:
-        return queryset.filter(visibility=Post.Visibility.PUBLIC)
+        return queryset.filter(
+            visibility=Post.Visibility.PUBLIC
+        )
 
     return queryset.filter(
         Q(visibility=Post.Visibility.PUBLIC) |
@@ -43,10 +41,6 @@ def get_accessible_post(user, post_id):
         pk=post_id
     )
 
-
-# --------------------------------------------------
-# POST LIST / CREATE
-# --------------------------------------------------
 
 class PostListCreateView(generics.ListCreateAPIView):
     serializer_class = PostSerializer
@@ -72,16 +66,14 @@ class PostListCreateView(generics.ListCreateAPIView):
         serializer.save(author=self.request.user)
 
 
-# --------------------------------------------------
-# SINGLE POST DETAIL / UPDATE / DELETE
-# --------------------------------------------------
-
 class PostDetailView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = PostSerializer
     permission_classes = [permissions.IsAuthenticatedOrReadOnly]
 
     def get_queryset(self):
-        return visible_posts_for(self.request.user).select_related("author")
+        return visible_posts_for(
+            self.request.user
+        ).select_related("author")
 
     def perform_update(self, serializer):
         if serializer.instance.author_id != self.request.user.id:
@@ -97,14 +89,11 @@ class PostDetailView(generics.RetrieveUpdateDestroyAPIView):
                 "You can only delete your own posts."
             )
 
-        # Soft delete: preserve likes and comments.
         instance.is_active = False
-        instance.save(update_fields=["is_active", "updated_at"])
+        instance.save(
+            update_fields=["is_active", "updated_at"]
+        )
 
-
-# --------------------------------------------------
-# FEED
-# --------------------------------------------------
 
 class FeedView(generics.ListAPIView):
     serializer_class = PostSerializer
@@ -117,47 +106,55 @@ class FeedView(generics.ListAPIView):
             follower=user
         ).values("following_id")
 
-        return Post.objects.filter(
-            is_active=True,
-            visibility=Post.Visibility.PUBLIC
-        ).filter(
-            Q(author=user) |
-            Q(author_id__in=followed_user_ids)
-        ).select_related("author")
+        return (
+            Post.objects.filter(
+                is_active=True,
+                visibility=Post.Visibility.PUBLIC
+            )
+            .filter(
+                Q(author=user) |
+                Q(author_id__in=followed_user_ids)
+            )
+            .select_related("author")
+        )
 
-
-# --------------------------------------------------
-# LIKE / UNLIKE
-# --------------------------------------------------
 
 class LikeToggleView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, post_id):
-        post = get_accessible_post(request.user, post_id)
+        post = get_accessible_post(
+            request.user,
+            post_id
+        )
 
-        if Like.objects.filter(user=request.user, post=post).exists():
-            return Response(
-                {"message": "Post already liked.", "is_liked": True},
-                status=status.HTTP_200_OK
-            )
-
-        Like.objects.get_or_create(
+        like, created = Like.objects.get_or_create(
             user=request.user,
             post=post
         )
 
         return Response(
             {
-                "message": "Post liked successfully.",
+                "message": (
+                    "Post liked successfully."
+                    if created else
+                    "Post already liked."
+                ),
                 "is_liked": True,
-                "likes_count": post.likes.count()
+                "likes_count": post.likes.count(),
             },
-            status=status.HTTP_201_CREATED
+            status=(
+                status.HTTP_201_CREATED
+                if created else
+                status.HTTP_200_OK
+            )
         )
 
     def delete(self, request, post_id):
-        post = get_accessible_post(request.user, post_id)
+        post = get_accessible_post(
+            request.user,
+            post_id
+        )
 
         deleted_count, _ = Like.objects.filter(
             user=request.user,
@@ -168,18 +165,15 @@ class LikeToggleView(APIView):
             {
                 "message": (
                     "Post unliked successfully."
-                    if deleted_count else "Post was not liked."
+                    if deleted_count else
+                    "Post was not liked."
                 ),
                 "is_liked": False,
-                "likes_count": post.likes.count()
+                "likes_count": post.likes.count(),
             },
             status=status.HTTP_200_OK
         )
 
-
-# --------------------------------------------------
-# COMMENT LIST / CREATE
-# --------------------------------------------------
 
 class CommentListCreateView(generics.ListCreateAPIView):
     serializer_class = CommentSerializer
@@ -203,17 +197,11 @@ class CommentListCreateView(generics.ListCreateAPIView):
             self.kwargs["post_id"]
         )
 
-        if serializer.validated_data.get("post") != post:
-            raise ValidationError({
-                "post": "Comment post does not match URL post."
-            })
+        serializer.save(
+            user=self.request.user,
+            post=post
+        )
 
-        serializer.save(user=self.request.user, post=post)
-
-
-# --------------------------------------------------
-# COMMENT REPLIES
-# --------------------------------------------------
 
 class CommentRepliesView(generics.ListAPIView):
     serializer_class = CommentSerializer
@@ -238,10 +226,6 @@ class CommentRepliesView(generics.ListAPIView):
         ).select_related("user", "post")
 
 
-# --------------------------------------------------
-# COMMENT DELETE
-# --------------------------------------------------
-
 class CommentDeleteView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
@@ -265,18 +249,28 @@ class CommentDeleteView(APIView):
                 "You cannot delete this comment."
             )
 
-        comment.is_active = False
-        comment.save(update_fields=["is_active", "updated_at"])
+        with transaction.atomic():
+            now = timezone.now()
+
+            if comment.parent_id is None:
+                Comment.objects.filter(
+                    parent=comment,
+                    is_active=True
+                ).update(
+                    is_active=False,
+                    updated_at=now
+                )
+
+            comment.is_active = False
+            comment.save(
+                update_fields=["is_active", "updated_at"]
+            )
 
         return Response(
             {"message": "Comment deleted successfully."},
             status=status.HTTP_200_OK
         )
 
-
-# --------------------------------------------------
-# FOLLOW / UNFOLLOW
-# --------------------------------------------------
 
 class FollowToggleView(APIView):
     permission_classes = [permissions.IsAuthenticated]
@@ -289,6 +283,7 @@ class FollowToggleView(APIView):
         )
 
         if target_user == request.user:
+            from rest_framework.exceptions import ValidationError
             raise ValidationError(
                 "You cannot follow yourself."
             )
@@ -302,13 +297,15 @@ class FollowToggleView(APIView):
             {
                 "message": (
                     "User followed successfully."
-                    if created else "Already following this user."
+                    if created else
+                    "Already following this user."
                 ),
-                "is_following": True
+                "is_following": True,
             },
             status=(
                 status.HTTP_201_CREATED
-                if created else status.HTTP_200_OK
+                if created else
+                status.HTTP_200_OK
             )
         )
 
@@ -327,25 +324,30 @@ class FollowToggleView(APIView):
             {
                 "message": (
                     "User unfollowed successfully."
-                    if deleted_count else "You were not following this user."
+                    if deleted_count else
+                    "You were not following this user."
                 ),
-                "is_following": False
+                "is_following": False,
             },
             status=status.HTTP_200_OK
         )
 
-
-# --------------------------------------------------
-# FOLLOWERS / FOLLOWING LIST
-# --------------------------------------------------
 
 class FollowersListView(generics.ListAPIView):
     serializer_class = FollowSerializer
     permission_classes = [permissions.AllowAny]
 
     def get_queryset(self):
+        user_id = self.kwargs["user_id"]
+
+        get_object_or_404(
+            User,
+            pk=user_id,
+            is_active=True
+        )
+
         return Follow.objects.filter(
-            following_id=self.kwargs["user_id"],
+            following_id=user_id,
             following__is_active=True,
             follower__is_active=True
         ).select_related("follower", "following")
@@ -356,22 +358,29 @@ class FollowingListView(generics.ListAPIView):
     permission_classes = [permissions.AllowAny]
 
     def get_queryset(self):
+        user_id = self.kwargs["user_id"]
+
+        get_object_or_404(
+            User,
+            pk=user_id,
+            is_active=True
+        )
+
         return Follow.objects.filter(
-            follower_id=self.kwargs["user_id"],
+            follower_id=user_id,
             following__is_active=True,
             follower__is_active=True
         ).select_related("follower", "following")
 
 
-# --------------------------------------------------
-# SAVE / UNSAVE POST
-# --------------------------------------------------
-
 class SavedPostToggleView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request, post_id):
-        post = get_accessible_post(request.user, post_id)
+        post = get_accessible_post(
+            request.user,
+            post_id
+        )
 
         saved, created = SavedPost.objects.get_or_create(
             user=request.user,
@@ -382,18 +391,23 @@ class SavedPostToggleView(APIView):
             {
                 "message": (
                     "Post saved successfully."
-                    if created else "Post already saved."
+                    if created else
+                    "Post already saved."
                 ),
-                "is_saved": True
+                "is_saved": True,
             },
             status=(
                 status.HTTP_201_CREATED
-                if created else status.HTTP_200_OK
+                if created else
+                status.HTTP_200_OK
             )
         )
 
     def delete(self, request, post_id):
-        post = get_accessible_post(request.user, post_id)
+        post = get_accessible_post(
+            request.user,
+            post_id
+        )
 
         deleted_count, _ = SavedPost.objects.filter(
             user=request.user,
@@ -404,38 +418,32 @@ class SavedPostToggleView(APIView):
             {
                 "message": (
                     "Post removed from saved posts."
-                    if deleted_count else "Post was not saved."
+                    if deleted_count else
+                    "Post was not saved."
                 ),
-                "is_saved": False
+                "is_saved": False,
             },
             status=status.HTTP_200_OK
         )
 
-
-# --------------------------------------------------
-# MY SAVED POSTS
-# --------------------------------------------------
 
 class MySavedPostsView(generics.ListAPIView):
     serializer_class = SavedPostSerializer
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        return SavedPost.objects.filter(
-            user=self.request.user,
-            post__is_active=True
-        ).filter(
-            Q(post__visibility=Post.Visibility.PUBLIC) |
-            Q(post__author=self.request.user)
-        ).select_related(
-            "post",
-            "post__author"
+        return (
+            SavedPost.objects.filter(
+                user=self.request.user,
+                post__is_active=True
+            )
+            .filter(
+                Q(post__visibility=Post.Visibility.PUBLIC) |
+                Q(post__author=self.request.user)
+            )
+            .select_related("post", "post__author")
         )
 
-
-# --------------------------------------------------
-# MY POSTS
-# --------------------------------------------------
 
 class MyPostsView(generics.ListAPIView):
     serializer_class = PostSerializer
