@@ -1,5 +1,4 @@
-
-from decimal import Decimal
+﻿from decimal import Decimal
 
 from django.conf import settings
 from django.core.validators import MinValueValidator
@@ -121,7 +120,6 @@ class ServiceBooking(models.Model):
         related_name="bookings"
     )
 
-    # Booking ke waqt service details aur price ka snapshot
     service_title = models.CharField(max_length=150)
     agreed_price = models.DecimalField(
         max_digits=10,
@@ -147,6 +145,32 @@ class ServiceBooking(models.Model):
     )
 
     cancellation_reason = models.TextField(blank=True)
+
+    # Secure service completion OTP
+    completion_otp_hash = models.CharField(
+        max_length=256,
+        blank=True,
+        default=""
+    )
+    completion_otp_expires_at = models.DateTimeField(
+        null=True,
+        blank=True
+    )
+    completion_otp_attempts = models.PositiveSmallIntegerField(
+        default=0
+    )
+    completion_otp_verified_at = models.DateTimeField(
+        null=True,
+        blank=True
+    )
+
+    # Work completion proof
+    completion_proof = models.ImageField(
+        upload_to="work/completion/",
+        null=True,
+        blank=True
+    )
+    completion_notes = models.TextField(blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

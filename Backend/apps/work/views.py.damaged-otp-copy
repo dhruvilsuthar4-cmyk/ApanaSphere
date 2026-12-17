@@ -1,0 +1,94 @@
+﻿
+class ServiceBookingVerifyCompletionOTPView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        incorrect_otp = False
+
+        with transaction.atomic():
+            try:
+                booking = (
+                    ServiceBooking.objects
+                    .select_for_update()
+                    .select_related("service")
+                    .get(pk=pk)
+                )
+            except ServiceBooking.DoesNotExist:
+                from rest_framework.exceptions import NotFound
+                raise NotFound("Booking not found.")
+
+            if (
+                booking.service.provider_id != request.user.id
+                or not request.user.is_worker
+            ):
+                raise PermissionDenied(
+                    "Only the assigned worker can verify this OTP."
+                )
+
+            if booking.status != ServiceBooking.BookingStatus.IN_PROGRESS:
+                raise ValidationError({
+                    "status": "Booking must be in progress."
+                })
+
+            if booking.completion_otp_verified_at:
+                raise ValidationError({
+                    "otp": "OTP has already been verified."
+                })
+
+            if booking.completion_otp_attempts >= 5:
+                raise ValidationError({
+                    "otp": "Maximum OTP attempts exceeded."
+                })
+
+            if (
+                not booking.completion_otp_expires_at
+                or timezone.now() >= booking.completion_otp_expires_at
+            ):
+                raise ValidationError({
+                    "otp": "OTP has expired. Please contact support."
+                })
+
+            otp = str(request.data.get("otp", "")).strip()
+
+            if len(otp) != 6 or not otp.isdigit():
+                raise ValidationError({
+                    "otp": "Enter a valid 6-digit OTP."
+                })
+
+            if (
+                not booking.completion_otp_hash
+                or not check_password(
+                    otp,
+                    booking.completion_otp_hash
+                )
+            ):
+                booking.completion_otp_attempts += 1
+
+                booking.save(update_fields=[
+                    "completion_otp_attempts",
+                    "updated_at",
+                ])
+
+                incorrect_otp = True
+
+            else:
+                booking.completion_otp_verified_at = timezone.now()
+
+                booking.save(update_fields=[
+                    "completion_otp_verified_at",
+                    "updated_at",
+                ])
+
+        # Return the error only after the transaction commits.
+        if incorrect_otp:
+            return Response({
+                "otp": "Incorrect OTP.",
+                "attempts_remaining": max(
+                    0, 5 - booking.completion_otp_attempts
+                ),
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response({
+            "message": "Completion OTP verified successfully.",
+            "verified": True,
+        }, status=status.HTTP_200_OK)

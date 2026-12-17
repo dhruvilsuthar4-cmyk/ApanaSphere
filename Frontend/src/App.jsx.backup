@@ -199,6 +199,8 @@ useEffect(() => {
 }, [notificationSettings]);
 const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [authMode, setAuthMode] = useState("login");
+  const [showPublicAuth, setShowPublicAuth] = useState(false);
+  const [selectedAuthRole, setSelectedAuthRole] = useState("user");
   const [authError, setAuthError] = useState("");
   const [page, setPage] = useState("Community");
   const [viewedProfileId, setViewedProfileId] = useState(null);
@@ -627,6 +629,12 @@ function deleteNotification(id) {
         createdAt: profile.created_at || new Date().toISOString()
       };
 
+      if (user.role !== selectedAuthRole) {
+        const expected = selectedAuthRole === "admin" ? "administrator"
+          : selectedAuthRole === "services" ? "worker" : "user";
+        throw new Error(`This account is not registered as a ${expected}. Please use the correct login access.`);
+      }
+
       setPosts(readStore(STORAGE.posts, starterPosts));
       setServices(readStore(STORAGE.services, starterServices));
       setUsers(previous => [
@@ -638,6 +646,7 @@ function deleteNotification(id) {
         access: tokens.access,
         refresh: tokens.refresh || ""
       });
+      setShowPublicAuth(false);
       setAuthForm({
         name: "",
         username: "",
@@ -1418,9 +1427,38 @@ function updateBooking(id, status) {
 
 
 if (!currentUser) {
+  if (!showPublicAuth) {
+    return (
+      <LandingPage
+        onChooseRole={(role, mode = "login") => {
+          setSelectedAuthRole(role);
+          setAuthMode(mode);
+          setAuthError("");
+          setAuthForm({
+            name: "",
+            username: "",
+            email: "",
+            password: "",
+            password2: "",
+            role: role === "services" ? "services" : "user",
+            city: ""
+          });
+          setShowPublicAuth(true);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }}
+      />
+    );
+  }
+
   return (
     <AuthScreen
       mode={authMode}
+      role={selectedAuthRole}
+      onBack={() => {
+        setShowPublicAuth(false);
+        setAuthError("");
+        setAuthMode("login");
+      }}
       setMode={mode => {
         setAuthMode(mode);
         setAuthError("");
@@ -2596,249 +2634,201 @@ return (
 function roleLabel(role) { return role === "admin" ? "Administrator" : role === "services" ? "Worker" : "Community user"; }
 
 
-function AuthScreen({ mode, setMode, form, setForm, error, onSubmit }) {
+function LandingPage({ onChooseRole }) {
   const { language } = useLanguage();
-  const [showPassword, setShowPassword] = useState(false);
-  const [googleMessage, setGoogleMessage] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
 
-  const text = {
-    en: {
-      tagline: "YOUR COMMUNITY, YOUR OPPORTUNITIES",
-      headline: "Good work starts with a good connection.",
-      intro: "Meet your community, discover trusted services and turn local opportunities into meaningful progress.",
-      community: "Community", services: "Services", trusted: "Trusted access",
-      footer: "Built for a stronger, connected community", welcome: "WELCOME BACK",
-      join: "JOIN THE COMMUNITY", signIn: "Sign in to ApanaSphere",
-      create: "Create your account", continue: "Continue to your workspace",
-      choose: "Choose how you want to use ApanaSphere. You can update your profile later.",
-      name: "Full name", enterName: "Enter your name", city: "City", cityHint: "e.g. Surat",
-      module: "Choose your module", user: "User – community and bookings",
-      work: "Work – offer your services", email: "Email address", password: "Password",
-      emailHint: "you@example.com", username: "Username",
-      usernameHint: "Choose a username", usernameLoginHint: "Enter your username",
-      confirmPassword: "Confirm password", confirmPasswordHint: "Re-enter your password",
-      secureNote: "Sign in with your registered username and password.",
-      passwordHint: "At least 6 characters",
-      newUser: "New to ApanaSphere?", existing: "Already have an account?",
-      createAccount: "Create an account", admin: "Admin demo access",
-      google: "Continue with Google", safe: "Your data is safe with us",
-      legal: "By continuing, you agree to use ApanaSphere respectfully and responsibly."
-    },
-    hi: {
-      tagline: "आपका समुदाय, आपके अवसर", headline: "अच्छे काम की शुरुआत अच्छे संपर्क से होती है।",
-      intro: "अपने समुदाय से जुड़ें, भरोसेमंद सेवाएँ खोजें और स्थानीय अवसरों को प्रगति में बदलें।",
-      community: "समुदाय", services: "सेवाएँ", trusted: "सुरक्षित पहुँच",
-      footer: "एक मजबूत, जुड़े हुए समुदाय के लिए बनाया गया", welcome: "वापसी पर स्वागत है",
-      join: "समुदाय से जुड़ें", signIn: "ApanaSphere में लॉगिन करें", create: "अपना अकाउंट बनाएँ",
-      continue: "अपने वर्कस्पेस में आगे बढ़ें", choose: "ApanaSphere का उपयोग कैसे करना चाहते हैं, चुनें।",
-      name: "पूरा नाम", enterName: "अपना नाम लिखें", city: "शहर", cityHint: "जैसे सूरत",
-      module: "अपना मॉड्यूल चुनें", user: "यूज़र – समुदाय और बुकिंग", work: "वर्क – अपनी सेवाएँ दें",
-      email: "ईमेल पता", password: "पासवर्ड", emailHint: "you@example.com",
-      username: "यूज़रनेम", usernameHint: "यूज़रनेम चुनें",
-      usernameLoginHint: "अपना यूज़रनेम लिखें",
-      confirmPassword: "पासवर्ड की पुष्टि करें", confirmPasswordHint: "पासवर्ड फिर से लिखें",
-      secureNote: "अपने रजिस्टर्ड यूज़रनेम और पासवर्ड से लॉगिन करें।",
-      passwordHint: "कम से कम 6 अक्षर", newUser: "ApanaSphere पर नए हैं?",
-      existing: "पहले से अकाउंट है?", createAccount: "अकाउंट बनाएँ", admin: "एडमिन डेमो एक्सेस",
-      google: "Google से जारी रखें", safe: "आपका डेटा सुरक्षित है",
-      legal: "आगे बढ़कर आप ApanaSphere का जिम्मेदारी से उपयोग करने के लिए सहमत हैं।"
-    },
-    gu: {
-      tagline: "તમારો સમુદાય, તમારી તકો", headline: "સારા કામની શરૂઆત સારા સંપર્કથી થાય છે.",
-      intro: "તમારા સમુદાય સાથે જોડાઓ, વિશ્વસનીય સેવાઓ શોધો અને સ્થાનિક તકોને પ્રગતિમાં ફેરવો.",
-      community: "સમુદાય", services: "સેવાઓ", trusted: "વિશ્વસનીય ઍક્સેસ",
-      footer: "મજબૂત અને જોડાયેલા સમુદાય માટે બનાવેલું", welcome: "ફરી સ્વાગત છે",
-      join: "સમુદાયમાં જોડાઓ", signIn: "ApanaSphere માં સાઇન ઇન કરો", create: "તમારું એકાઉન્ટ બનાવો",
-      continue: "તમારા વર્કસ્પેસમાં આગળ વધો", choose: "ApanaSphere નો ઉપયોગ કેવી રીતે કરવો તે પસંદ કરો.",
-      name: "પૂરું નામ", enterName: "તમારું નામ લખો", city: "શહેર", cityHint: "જેમ કે સુરત",
-      module: "તમારો મોડ્યુલ પસંદ કરો", user: "યુઝર – સમુદાય અને બુકિંગ", work: "વર્ક – તમારી સેવાઓ આપો",
-      email: "ઈમેલ સરનામું", password: "પાસવર્ડ", emailHint: "you@example.com",
-      username: "યુઝરનેમ", usernameHint: "યુઝરનેમ પસંદ કરો",
-      usernameLoginHint: "તમારું યુઝરનેમ લખો",
-      confirmPassword: "પાસવર્ડની પુષ્ટિ કરો", confirmPasswordHint: "પાસવર્ડ ફરીથી લખો",
-      secureNote: "તમારા નોંધાયેલા યુઝરનેમ અને પાસવર્ડથી સાઇન ઇન કરો.",
-      passwordHint: "ઓછામાં ઓછા 6 અક્ષરો", newUser: "ApanaSphere પર નવા છો?",
-      existing: "પહેલેથી એકાઉન્ટ છે?", createAccount: "એકાઉન્ટ બનાવો", admin: "એડમિન ડેમો ઍક્સેસ",
-      google: "Google સાથે ચાલુ રાખો", safe: "તમારો ડેટા સુરક્ષિત છે",
-      legal: "આગળ વધીને તમે ApanaSphere નો જવાબદારીપૂર્વક ઉપયોગ કરવા સંમત થાઓ છો."
-    }
+  const copy = language === "hi" ? {
+    navFeatures: "विशेषताएँ", navAbout: "हमारे बारे में", navContact: "संपर्क",
+    eyebrow: "आपका समुदाय, आपके अवसर",
+    title: "अच्छे काम की शुरुआत अच्छे संपर्क से होती है।",
+    intro: "अपने समुदाय से जुड़ें, भरोसेमंद सेवाएँ खोजें और स्थानीय अवसरों को सार्थक प्रगति में बदलें।",
+    getStarted: "शुरू करें", community: "समुदाय से जुड़ें", communityText: "लोगों से जुड़ें, पोस्ट साझा करें और अपने आसपास के अवसर खोजें।",
+    services: "स्थानीय सेवाएँ खोजें", servicesText: "अपने क्षेत्र में कुशल सेवा प्रदाताओं को खोजें और काम बुक करें।",
+    work: "अपना काम बढ़ाएँ", workText: "अपनी सेवाएँ दिखाएँ, ग्राहकों से जुड़ें और अपने काम को आगे बढ़ाएँ।",
+    how: "ApanaSphere कैसे काम करता है", howText: "एक ही जगह पर समुदाय, सेवाएँ और भरोसेमंद कनेक्शन।",
+    step1: "अपना अकाउंट बनाएँ", step1Text: "यूज़र या वर्कर के रूप में जुड़ें।",
+    step2: "लोगों और सेवाओं को खोजें", step2Text: "कम्युनिटी पोस्ट देखें और स्थानीय सेवाएँ खोजें।",
+    step3: "जुड़ें और आगे बढ़ें", step3Text: "बातचीत करें, काम बुक करें और भरोसेमंद संबंध बनाएँ।",
+    trust: "भरोसे और पारदर्शिता के साथ", trustText: "स्पष्ट प्रोफाइल, सुरक्षित अकाउंट एक्सेस और काम की जानकारी के साथ बेहतर स्थानीय कनेक्शन बनाएँ।",
+    access: "ApanaSphere से जुड़ें", accessText: "नीचे अपना एक्सेस चुनें।",
+    user: "User Login", worker: "Worker Login", admin: "Admin Login",
+    userText: "कम्युनिटी, पोस्ट और बुकिंग", workerText: "सेवाएँ और काम मैनेज करें", adminText: "एडमिनिस्ट्रेशन के लिए सुरक्षित प्रवेश",
+    register: "नया User अकाउंट बनाएँ", footer: "आपकी अपनी दुनिया — कनेक्शन और अवसर"
+  } : language === "gu" ? {
+    navFeatures: "વિશેષતાઓ", navAbout: "અમારા વિશે", navContact: "સંપર્ક",
+    eyebrow: "તમારો સમુદાય, તમારી તકો",
+    title: "સારા કામની શરૂઆત સારા સંપર્કથી થાય છે.",
+    intro: "તમારા સમુદાય સાથે જોડાઓ, વિશ્વસનીય સેવાઓ શોધો અને સ્થાનિક તકોને અર્થપૂર્ણ પ્રગતિમાં ફેરવો.",
+    getStarted: "શરૂ કરો", community: "સમુદાય સાથે જોડાઓ", communityText: "લોકો સાથે જોડાઓ, પોસ્ટ શેર કરો અને આસપાસની તકો શોધો.",
+    services: "સ્થાનિક સેવાઓ શોધો", servicesText: "તમારા વિસ્તારમાં કુશળ સેવા પ્રદાતાઓ શોધો અને કામ બુક કરો.",
+    work: "તમારા કામને આગળ વધારો", workText: "તમારી સેવાઓ બતાવો, ગ્રાહકો સાથે જોડાઓ અને કામ વધારો.",
+    how: "ApanaSphere કેવી રીતે કામ કરે છે", howText: "સમુદાય, સેવાઓ અને વિશ્વસનીય સંપર્કો એક જ જગ્યાએ.",
+    step1: "તમારું એકાઉન્ટ બનાવો", step1Text: "યુઝર અથવા વર્કર તરીકે જોડાઓ.",
+    step2: "લોકો અને સેવાઓ શોધો", step2Text: "સમુદાયની પોસ્ટ જુઓ અને સ્થાનિક સેવાઓ શોધો.",
+    step3: "જોડાઓ અને આગળ વધો", step3Text: "વાતચીત કરો, કામ બુક કરો અને વિશ્વાસભર્યા સંબંધો બનાવો.",
+    trust: "વિશ્વાસ અને પારદર્શિતા સાથે", trustText: "સ્પષ્ટ પ્રોફાઇલ, સુરક્ષિત એકાઉન્ટ ઍક્સેસ અને કામની માહિતી સાથે સારા સ્થાનિક સંપર્કો બનાવો.",
+    access: "ApanaSphere સાથે જોડાઓ", accessText: "નીચે તમારો ઍક્સેસ પસંદ કરો.",
+    user: "User Login", worker: "Worker Login", admin: "Admin Login",
+    userText: "સમુદાય, પોસ્ટ અને બુકિંગ", workerText: "સેવાઓ અને કામ મેનેજ કરો", adminText: "એડમિનિસ્ટ્રેશન માટે સુરક્ષિત પ્રવેશ",
+    register: "નવું User એકાઉન્ટ બનાવો", footer: "તમારી પોતાની દુનિયા — સંપર્કો અને તકો"
+  } : {
+    navFeatures: "Features", navAbout: "About", navContact: "Contact",
+    eyebrow: "YOUR COMMUNITY, YOUR OPPORTUNITIES",
+    title: "Good work starts with a good connection.",
+    intro: "Meet your community, discover trusted services and turn local opportunities into meaningful progress.",
+    getStarted: "Get started", community: "Connect with your community", communityText: "Meet people, share useful posts and discover opportunities around you.",
+    services: "Discover local services", servicesText: "Find skilled service providers in your area and book the work you need.",
+    work: "Grow your work", workText: "Showcase your services, connect with customers and build your local presence.",
+    how: "How ApanaSphere works", howText: "Community, services and trusted connections in one place.",
+    step1: "Create your account", step1Text: "Join as a user or a worker.",
+    step2: "Discover people and services", step2Text: "Explore community posts and find local services.",
+    step3: "Connect and move forward", step3Text: "Communicate, book work and build trusted relationships.",
+    trust: "Built around trust and transparency", trustText: "Create better local connections with clear profiles, secure account access and useful work information.",
+    access: "Join ApanaSphere", accessText: "Choose the access you need below.",
+    user: "User Login", worker: "Worker Login", admin: "Admin Login",
+    userText: "Community, posts and bookings", workerText: "Manage services and work", adminText: "Secure access for administration",
+    register: "Create a new User account", footer: "Your Own World of Connections and Opportunities"
   };
-  const tx = text[language] || text.en;
-  const headlineParts = language === "en" ? tx.headline.split("connection.") : null;
+
+  const goToAccess = () => document.getElementById("landing-access")?.scrollIntoView({ behavior: "smooth" });
 
   return (
-    <div className="auth-page redesigned-auth">
-      <header className="auth-topnav">
-        <a className="auth-nav-brand" href="#auth-home" aria-label="ApanaSphere home">
-          <img src="/apanasphere-logo.jpg" alt="ApanaSphere" />
+    <div className="public-landing">
+      <header className="public-nav">
+        <a className="public-brand" href="#landing-home" aria-label="ApanaSphere home">
+          <img src="/apanasphere-logo.jpg" alt="ApanaSphere"/>
         </a>
-        <nav aria-label="Main navigation">
-          <a className="active" href="#auth-home"><Home size={16}/> Home</a>
-          <a href="#auth-features"><Users size={16}/> Features</a>
-          <a href="#auth-about"><Info size={16}/> About</a>
-          <a href="#auth-contact"><Phone size={16}/> Contact</a>
-        </nav>
-        <button className="auth-get-started" type="button"
-          onClick={() => document.getElementById("auth-form-card")?.scrollIntoView({ behavior: "smooth" })}>
-          Get Started <ArrowUpRight size={17}/>
+        <button className="public-menu-toggle" type="button" onClick={() => setMenuOpen(value => !value)} aria-label="Toggle navigation">
+          <Menu size={22}/>
         </button>
+        <nav className={menuOpen ? "public-nav-links open" : "public-nav-links"}>
+          <a href="#landing-home" onClick={() => setMenuOpen(false)}>Home</a>
+          <a href="#landing-features" onClick={() => setMenuOpen(false)}>{copy.navFeatures}</a>
+          <a href="#landing-about" onClick={() => setMenuOpen(false)}>{copy.navAbout}</a>
+          <a href="#landing-contact" onClick={() => setMenuOpen(false)}>{copy.navContact}</a>
+        </nav>
+        <button className="public-nav-cta" type="button" onClick={goToAccess}>{copy.getStarted}<ArrowUpRight size={17}/></button>
       </header>
 
-      <main className="auth-main" id="auth-home">
-        <section className="auth-story redesigned-story">
-          <div className="auth-story-copy">
-            <div className="auth-hero-brand">
-              <img src="/apanasphere-logo.jpg" alt="ApanaSphere" />
-              <p>Social Connection <b>+</b> Paid Work <b>+</b> Community Services</p>
+      <main>
+        <section className="public-hero" id="landing-home">
+          <div className="public-hero-copy">
+            <span className="public-eyebrow">{copy.eyebrow}</span>
+            <h1>{copy.title}</h1>
+            <p>{copy.intro}</p>
+            <div className="public-hero-actions">
+              <button type="button" className="public-primary" onClick={goToAccess}>{copy.getStarted}<ArrowRight size={17}/></button>
+              <a className="public-secondary" href="#landing-features">{copy.navFeatures}</a>
             </div>
-            <span className="eyebrow light-eyebrow">{tx.tagline}</span>
-            <h1>{headlineParts ? <>{headlineParts[0]}<em>connection.</em></> : tx.headline}</h1>
-            <p>{tx.intro}</p>
-            <div className="auth-feature-row" id="auth-features">
-              <span><Users size={17}/> {tx.community}</span>
-              <span><BriefcaseBusiness size={17}/> {tx.services}</span>
-              <span><ShieldCheck size={17}/> {tx.trusted}</span>
-            </div>
+            <div className="public-proof"><span><CheckCircle2 size={16}/> Community connections</span><span><CheckCircle2 size={16}/> Local skilled work</span></div>
           </div>
-
-          <div className="auth-phone-wrap" aria-label="ApanaSphere app preview">
-            <div className="phone-rays"><i/><i/><i/></div>
-            <div className="auth-phone">
-              <div className="phone-notch"/>
-              <div className="phone-logo">A</div>
-              <div className="phone-card"><Users/><b>Connect</b><small>with Community</small></div>
-              <div className="phone-card mint"><BriefcaseBusiness/><b>Find Work</b><small>&amp; Services</small></div>
-              <div className="phone-card"><ShieldCheck/><b>Build Trust</b><small>Together</small></div>
-            </div>
-          </div>
-
-          <div className="auth-skyline" aria-hidden="true">
-            <span>⌂　⌂　♧　⌂　♧　⌂　⌂　♧　⌂</span>
-          </div>
-          <div className="auth-story-foot" id="auth-about">
-            <span>♥ {tx.footer}</span><span>© ApanaSphere 2026</span>
+          <div className="public-hero-art" aria-label="ApanaSphere community and services illustration">
+            <div className="public-art-circle circle-a"/>
+            <div className="public-art-circle circle-b"/>
+            <div className="public-art-card art-card-one"><Users size={22}/><strong>Community</strong><small>Connect locally</small></div>
+            <div className="public-art-card art-card-two"><BriefcaseBusiness size={22}/><strong>Skilled work</strong><small>Discover services</small></div>
+            <div className="public-art-center"><img src="/apanasphere-logo.jpg" alt="ApanaSphere logo"/></div>
           </div>
         </section>
 
-        <section className="auth-panel redesigned-panel" id="auth-contact">
-          <div className="auth-card redesigned-card" id="auth-form-card">
-            <div className="auth-card-logo">
-              <img src="/apanasphere-logo.jpg" alt="ApanaSphere" />
-            </div>
-            <span className="eyebrow">{mode === "login" ? tx.welcome : tx.join}</span>
-            <h2>{mode === "login" ? tx.signIn : tx.create}</h2>
-            <p className="auth-subtitle">{mode === "login" ? tx.continue : tx.choose}</p>
-
-            <form onSubmit={onSubmit} className="auth-form redesigned-form">
-              {mode === "register" && (
-                <>
-                  <label>{tx.name}
-                    <input
-                      value={form.name}
-                      onChange={e => setForm({ ...form, name: e.target.value })}
-                      placeholder={tx.enterName}
-                      autoComplete="name"
-                      required
-                    />
-                  </label>
-                  <label>
-                    <span className="auth-label"><CircleUserRound size={16}/> {tx.username}</span>
-                    <input
-                      type="text"
-                      value={form.username}
-                      onChange={e => setForm({ ...form, username: e.target.value })}
-                      placeholder={tx.usernameHint}
-                      autoComplete="username"
-                      required
-                    />
-                  </label>
-                  <label>
-                    <span className="auth-label"><Mail size={16}/> {tx.email}</span>
-                    <input
-                      type="email"
-                      value={form.email}
-                      onChange={e => setForm({ ...form, email: e.target.value })}
-                      placeholder={tx.emailHint}
-                      autoComplete="email"
-                      required
-                    />
-                  </label>
-                </>
-              )}
-
-              {mode === "login" && (
-                <label>
-                  <span className="auth-label"><CircleUserRound size={16}/> {tx.username}</span>
-                  <input
-                    type="text"
-                    value={form.username}
-                    onChange={e => setForm({ ...form, username: e.target.value })}
-                    placeholder={tx.usernameLoginHint}
-                    autoComplete="username"
-                    required
-                  />
-                </label>
-              )}
-
-              <label>
-                <span className="auth-label"><LockKeyhole size={16}/> {tx.password}</span>
-                <span className="password-field">
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    minLength="6"
-                    value={form.password}
-                    onChange={e => setForm({ ...form, password: e.target.value })}
-                    placeholder={tx.passwordHint}
-                    autoComplete={mode === "login" ? "current-password" : "new-password"}
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(value => !value)}
-                    aria-label={showPassword ? "Hide password" : "Show password"}
-                  >
-                    {showPassword ? <EyeOff size={17}/> : <Eye size={17}/>}
-                  </button>
-                </span>
-              </label>
-
-              {mode === "register" && (
-                <label>
-                  <span className="auth-label"><LockKeyhole size={16}/> {tx.confirmPassword}</span>
-                  <input
-                    type="password"
-                    minLength="6"
-                    value={form.password2}
-                    onChange={e => setForm({ ...form, password2: e.target.value })}
-                    placeholder={tx.confirmPasswordHint}
-                    autoComplete="new-password"
-                    required
-                  />
-                </label>
-              )}
-
-              {error && <p className="form-error" role="alert">{error}</p>}
-              <button className="primary-button auth-submit" type="submit">
-                {mode === "login" ? tx.signIn : tx.createAccount}<ArrowRight size={17}/>
-              </button>
-            </form>
-
-            <p className="auth-switch">
-              {mode === "login" ? tx.newUser : tx.existing}{" "}
-              <button type="button" onClick={() => {
-                setGoogleMessage("");
-                setMode(mode === "login" ? "register" : "login");
-              }}>
-                {mode === "login" ? tx.createAccount : tx.signIn}
-              </button>
-            </p>
-            <div className="demo-access">
-              <ShieldCheck size={17}/>
-              <div><strong>{tx.safe}</strong><span>{tx.secureNote}</span></div>
-            </div>
-            <p className="auth-legal">{tx.legal}</p>
+        <section className="public-section" id="landing-features">
+          <div className="public-section-heading"><span className="public-eyebrow">ONE CONNECTED SPACE</span><h2>{copy.navFeatures}</h2><p>{copy.howText}</p></div>
+          <div className="public-feature-grid">
+            <article className="public-feature-card"><span><Users size={23}/></span><h3>{copy.community}</h3><p>{copy.communityText}</p></article>
+            <article className="public-feature-card"><span><Search size={23}/></span><h3>{copy.services}</h3><p>{copy.servicesText}</p></article>
+            <article className="public-feature-card"><span><BriefcaseBusiness size={23}/></span><h3>{copy.work}</h3><p>{copy.workText}</p></article>
           </div>
         </section>
+
+        <section className="public-how" id="landing-about">
+          <div className="public-section-heading"><span className="public-eyebrow">SIMPLE STEPS</span><h2>{copy.how}</h2><p>{copy.howText}</p></div>
+          <div className="public-steps">
+            <article><b>01</b><h3>{copy.step1}</h3><p>{copy.step1Text}</p></article>
+            <article><b>02</b><h3>{copy.step2}</h3><p>{copy.step2Text}</p></article>
+            <article><b>03</b><h3>{copy.step3}</h3><p>{copy.step3Text}</p></article>
+          </div>
+        </section>
+
+        <section className="public-trust">
+          <div className="public-trust-icon"><ShieldCheck size={34}/></div>
+          <div><span className="public-eyebrow">A BETTER LOCAL NETWORK</span><h2>{copy.trust}</h2><p>{copy.trustText}</p></div>
+        </section>
+
+        <section className="public-access" id="landing-access">
+          <div className="public-section-heading"><span className="public-eyebrow">GET CONNECTED</span><h2>{copy.access}</h2><p>{copy.accessText}</p></div>
+          <div className="public-access-grid">
+            <button className="public-access-card" type="button" onClick={() => onChooseRole("user", "login")}><span><CircleUserRound size={25}/></span><strong>{copy.user}</strong><small>{copy.userText}</small><i><ArrowUpRight size={18}/></i></button>
+            <button className="public-access-card" type="button" onClick={() => onChooseRole("services", "login")}><span><BriefcaseBusiness size={25}/></span><strong>{copy.worker}</strong><small>{copy.workerText}</small><i><ArrowUpRight size={18}/></i></button>
+            <button className="public-access-card" type="button" onClick={() => onChooseRole("admin", "login")}><span><ShieldCheck size={25}/></span><strong>{copy.admin}</strong><small>{copy.adminText}</small><i><ArrowUpRight size={18}/></i></button>
+          </div>
+          <button type="button" className="public-register-link" onClick={() => onChooseRole("user", "register")}>{copy.register}<ArrowRight size={16}/></button>
+        </section>
+      </main>
+
+      <footer className="public-footer" id="landing-contact">
+        <img src="/apanasphere-logo.jpg" alt="ApanaSphere"/>
+        <p>{copy.footer}</p>
+        <span>© ApanaSphere 2026 · Made for local connections across India</span>
+      </footer>
+    </div>
+  );
+}
+
+function AuthScreen({ mode, setMode, form, setForm, error, onSubmit, role, onBack }) {
+  const { language } = useLanguage();
+  const [showPassword, setShowPassword] = useState(false);
+
+  const labels = language === "hi"
+    ? { welcome: "वापसी पर स्वागत है", join: "समुदाय से जुड़ें", signIn: "ApanaSphere में लॉगिन करें", create: "अपना अकाउंट बनाएँ", continue: "अपने वर्कस्पेस में आगे बढ़ें", name: "पूरा नाम", username: "यूज़रनेम", email: "ईमेल पता", password: "पासवर्ड", confirm: "पासवर्ड की पुष्टि करें", newUser: "ApanaSphere पर नए हैं?", existing: "पहले से अकाउंट है?", createAccount: "अकाउंट बनाएँ", safe: "आपका डेटा सुरक्षित है", secure: "अपने रजिस्टर्ड यूज़रनेम और पासवर्ड से लॉगिन करें।", legal: "आगे बढ़कर आप ApanaSphere का जिम्मेदारी से उपयोग करने के लिए सहमत हैं।", back: "होम पेज पर वापस जाएँ", user: "यूज़र", worker: "वर्कर", admin: "एडमिन" }
+    : language === "gu"
+    ? { welcome: "ફરી સ્વાગત છે", join: "સમુદાયમાં જોડાઓ", signIn: "ApanaSphere માં સાઇન ઇન કરો", create: "તમારું એકાઉન્ટ બનાવો", continue: "તમારા વર્કસ્પેસમાં આગળ વધો", name: "પૂરું નામ", username: "યુઝરનેમ", email: "ઈમેલ સરનામું", password: "પાસવર્ડ", confirm: "પાસવર્ડની પુષ્ટિ કરો", newUser: "ApanaSphere પર નવા છો?", existing: "પહેલેથી એકાઉન્ટ છે?", createAccount: "એકાઉન્ટ બનાવો", safe: "તમારો ડેટા સુરક્ષિત છે", secure: "તમારા નોંધાયેલા યુઝરનેમ અને પાસવર્ડથી સાઇન ઇન કરો.", legal: "આગળ વધીને તમે ApanaSphere નો જવાબદારીપૂર્વક ઉપયોગ કરવા સંમત થાઓ છો.", back: "હોમ પેજ પર પાછા જાઓ", user: "યુઝર", worker: "વર્કર", admin: "એડમિન" }
+    : { welcome: "WELCOME BACK", join: "JOIN THE COMMUNITY", signIn: "Sign in to ApanaSphere", create: "Create your account", continue: "Continue to your workspace", name: "Full name", username: "Username", email: "Email address", password: "Password", confirm: "Confirm password", newUser: "New to ApanaSphere?", existing: "Already have an account?", createAccount: "Create an account", safe: "Your data is safe with us", secure: "Sign in with your registered username and password.", legal: "By continuing, you agree to use ApanaSphere respectfully and responsibly.", back: "Back to home page", user: "User", worker: "Worker", admin: "Admin" };
+
+  const roleName = role === "admin" ? labels.admin : role === "services" ? labels.worker : labels.user;
+  const canRegister = role === "user";
+
+  return (
+    <div className="auth-page redesigned-auth auth-only-page">
+      <header className="auth-topnav auth-only-topnav">
+        <button className="auth-back-home" type="button" onClick={onBack}><ArrowLeft size={17}/>{labels.back}</button>
+        <div className="auth-only-brand"><img src="/apanasphere-logo.jpg" alt="ApanaSphere"/></div>
+        <span className="auth-role-pill">{roleName} access</span>
+      </header>
+      <main className="auth-only-main">
+        <div className="auth-card redesigned-card auth-only-card">
+          <div className="auth-card-logo"><img src="/apanasphere-logo.jpg" alt="ApanaSphere"/></div>
+          <span className="eyebrow">{mode === "login" ? labels.welcome : labels.join}</span>
+          <h2>{mode === "login" ? `${roleName} ${labels.signIn}` : labels.create}</h2>
+          <p className="auth-subtitle">{labels.continue}</p>
+
+          <form onSubmit={onSubmit} className="auth-form redesigned-form">
+            {mode === "register" && (
+              <>
+                <label>{labels.name}<input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="Enter your full name" autoComplete="name" required/></label>
+                <label><span className="auth-label"><CircleUserRound size={16}/>{labels.username}</span><input type="text" value={form.username} onChange={e => setForm({ ...form, username: e.target.value })} placeholder="Choose a username" autoComplete="username" required/></label>
+                <label><span className="auth-label"><Mail size={16}/>{labels.email}</span><input type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="you@example.com" autoComplete="email" required/></label>
+              </>
+            )}
+            {mode === "login" && (
+              <label><span className="auth-label"><CircleUserRound size={16}/>{labels.username}</span><input type="text" value={form.username} onChange={e => setForm({ ...form, username: e.target.value })} placeholder="Enter your username" autoComplete="username" required/></label>
+            )}
+            <label>
+              <span className="auth-label"><LockKeyhole size={16}/>{labels.password}</span>
+              <span className="password-field">
+                <input type={showPassword ? "text" : "password"} minLength="6" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} placeholder="At least 6 characters" autoComplete={mode === "login" ? "current-password" : "new-password"} required/>
+                <button type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? "Hide password" : "Show password"}>{showPassword ? <EyeOff size={17}/> : <Eye size={17}/>}</button>
+              </span>
+            </label>
+            {mode === "register" && <label><span className="auth-label"><LockKeyhole size={16}/>{labels.confirm}</span><input type="password" minLength="6" value={form.password2} onChange={e => setForm({ ...form, password2: e.target.value })} placeholder="Re-enter your password" autoComplete="new-password" required/></label>}
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <button className="primary-button auth-submit" type="submit">{mode === "login" ? labels.signIn : labels.createAccount}<ArrowRight size={17}/></button>
+          </form>
+
+          {canRegister && <p className="auth-switch">{mode === "login" ? labels.newUser : labels.existing}{" "}<button type="button" onClick={() => setMode(mode === "login" ? "register" : "login")}>{mode === "login" ? labels.createAccount : labels.signIn}</button></p>}
+          <div className="demo-access"><ShieldCheck size={17}/><div><strong>{labels.safe}</strong><span>{labels.secure}</span></div></div>
+          <p className="auth-legal">{labels.legal}</p>
+        </div>
       </main>
     </div>
   );
@@ -3285,6 +3275,7 @@ function Community({
 }) {
   const { language, t } = useLanguage();
   const [openPostMenu, setOpenPostMenu] = useState(null);
+  const [communitySearch, setCommunitySearch] = useState("");
 
   // Match each feed post to its registered User or Worker profile.
   const findPostAuthor = (post) => users.find(member =>
@@ -3302,6 +3293,15 @@ function Community({
       )}
     </div>
   );
+
+  const normalizedCommunitySearch = communitySearch.trim().toLowerCase();
+  const visibleCommunityPosts = posts.filter(post => {
+    if (post.archived || post.moderationRemoved) return false;
+    if (!normalizedCommunitySearch) return true;
+    return `${post.author || ""} ${post.text || ""} ${post.city || ""} ${post.role || ""}`
+      .toLowerCase()
+      .includes(normalizedCommunitySearch);
+  });
 
   const translations = {
     en: {
@@ -3464,45 +3464,58 @@ function Community({
       <div className="community-main">
 
         <div className="community-intro">
-          <div>
+          <div className="community-intro-copy">
             <span className="eyebrow">APANASPHERE COMMUNITY</span>
             <h2>{t("shareWorld")}</h2>
             <p>{tx.intro}</p>
           </div>
 
-          <button className="primary-button" onClick={onPost}>
-            <Plus size={17}/>
-            {t("createPost")}
-          </button>
-        </div>
+         
+<div className="community-intro-actions">
+  <label className="community-feed-search">
+    <input
+      type="search"
+      value={communitySearch}
+      onChange={event => setCommunitySearch(event.target.value)}
+      placeholder={translate(
+        "Search posts, people or places...",
+        "पोस्ट, लोगों या जगहों को खोजें...",
+        "પોસ્ટ, લોકો અથવા સ્થળો શોધો..."
+      )}
+      aria-label={translate(
+        "Search community posts",
+        "कम्युनिटी पोस्ट खोजें",
+        "કમ્યુનિટી પોસ્ટ શોધો"
+      )}
+    />
 
-        <div className="composer-card">
-          {renderMemberAvatar(user, user.name)}
+    {communitySearch && (
+      <button
+        type="button"
+        className="community-search-clear"
+        onClick={() => setCommunitySearch("")}
+        aria-label={translate(
+          "Clear search",
+          "खोज हटाएं",
+          "શોધ સાફ કરો"
+        )}
+      >
+        <X size={16} />
+      </button>
+    )}
+  </label>
 
-          <button onClick={onPost}>
-            {tx.happening}, {user.name.split(" ")[0]}?
-          </button>
+  <button
+    type="button"
+    className="community-create-icon"
+    onClick={onPost}
+    aria-label={t("createPost")}
+    title={t("createPost")}
+  >
+    <Plus size={25} strokeWidth={2.5} />
+  </button>
+</div>
 
-          <button className="composer-photo" onClick={onPost}>
-            <Plus size={16}/> {tx.photo}
-          </button>
-        </div>
-
-        {posts.filter(post => !post.archived && !post.moderationRemoved).map(post => (
-          <article
-            className="post-card"
-            id={`post-${post.id}`}
-            key={post.id}
-            style={
-              String(post.id) === String(highlightedPostId)
-                ? {
-                    outline: "3px solid #159477",
-                    boxShadow: "0 0 0 5px rgba(21,148,119,0.12)",
-                    scrollMarginTop: "100px"
-                  }
-                : {}
-            }
-          >
          
 <div className="post-author">
   <button
@@ -3716,6 +3729,15 @@ function Community({
             )}
           </article>
         ))}
+
+        {visibleCommunityPosts.length === 0 && (
+          <div className="community-search-empty">
+            <Search size={25}/>
+            <strong>{tx("No matching posts", "कोई मिलती-जुलती पोस्ट नहीं मिली", "મેળ ખાતી પોસ્ટ મળી નથી")}</strong>
+            <p>{tx("Try another keyword or clear your search.", "दूसरा शब्द आज़माएं या खोज हटाएं।", "બીજો શબ્દ અજમાવો અથવા શોધ સાફ કરો.")}</p>
+            <button type="button" onClick={() => setCommunitySearch("")}>{tx("Clear search", "खोज हटाएं", "શોધ સાફ કરો")}</button>
+          </div>
+        )}
       </div>
 
       <aside className="community-aside">

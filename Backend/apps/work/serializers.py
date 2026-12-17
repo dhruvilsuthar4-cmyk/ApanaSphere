@@ -1,7 +1,6 @@
-
-from django.utils import timezone
+﻿from django.utils import timezone
 from rest_framework import serializers
-
+from django.utils import timezone
 from .models import (
     ServiceCategory,
     ServiceListing,
@@ -122,6 +121,11 @@ class ServiceBookingSerializer(serializers.ModelSerializer):
         )
     )
 
+    completion_proof = serializers.ImageField(
+        required=False,
+        allow_null=True
+    )
+
     class Meta:
         model = ServiceBooking
         fields = [
@@ -141,6 +145,9 @@ class ServiceBookingSerializer(serializers.ModelSerializer):
             "worker_notes",
             "status",
             "cancellation_reason",
+            "completion_proof",
+            "completion_notes",
+            "completion_otp_verified_at",
             "created_at",
             "updated_at",
         ]
@@ -154,6 +161,9 @@ class ServiceBookingSerializer(serializers.ModelSerializer):
             "worker_notes",
             "status",
             "cancellation_reason",
+            "completion_proof",
+            "completion_notes",
+            "completion_otp_verified_at",
             "created_at",
             "updated_at",
         ]
@@ -190,6 +200,17 @@ class ServiceBookingSerializer(serializers.ModelSerializer):
 
         return value
 
+    def validate_completion_proof(self, value):
+        if value:
+            max_size = 5 * 1024 * 1024
+
+            if value.size > max_size:
+                raise serializers.ValidationError(
+                    "Completion proof image must be 5 MB or smaller."
+                )
+
+        return value
+
     def create(self, validated_data):
         service = validated_data["service"]
 
@@ -199,3 +220,5 @@ class ServiceBookingSerializer(serializers.ModelSerializer):
             service_title=service.title,
             agreed_price=service.price,
         )
+
+
