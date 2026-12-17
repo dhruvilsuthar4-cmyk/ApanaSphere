@@ -3400,6 +3400,11 @@ function Community({
   };
 
   const tx = translations[language] || translations.en;
+  const translateCommunity = (en, hi, gu) => {
+    if (language === "hi") return hi;
+    if (language === "gu") return gu;
+    return en;
+  };
   const followingIds = (user?.followingIds || user?.following || [])
   .map(id => String(id));
 
@@ -3470,52 +3475,67 @@ function Community({
             <p>{tx.intro}</p>
           </div>
 
-         
-<div className="community-intro-actions">
-  <label className="community-feed-search">
-    <input
-      type="search"
-      value={communitySearch}
-      onChange={event => setCommunitySearch(event.target.value)}
-      placeholder={translate(
-        "Search posts, people or places...",
-        "पोस्ट, लोगों या जगहों को खोजें...",
-        "પોસ્ટ, લોકો અથવા સ્થળો શોધો..."
-      )}
-      aria-label={translate(
-        "Search community posts",
-        "कम्युनिटी पोस्ट खोजें",
-        "કમ્યુનિટી પોસ્ટ શોધો"
-      )}
-    />
+          <div className="community-intro-actions">
+            <label className="community-feed-search">
+              <Search size={19} aria-hidden="true" />
+              <input
+                type="search"
+                value={communitySearch}
+                onChange={event => setCommunitySearch(event.target.value)}
+                placeholder={translateCommunity("Search posts, people or places...", "पोस्ट, लोगों या जगहों को खोजें...", "પોસ્ટ, લોકો અથવા સ્થળો શોધો...")}
+                aria-label={translateCommunity("Search community posts", "कम्युनिटी पोस्ट खोजें", "કમ્યુનિટી પોસ્ટ શોધો")}
+              />
+              {communitySearch && (
+                <button
+                  type="button"
+                  className="community-search-clear"
+                  onClick={() => setCommunitySearch("")}
+                  aria-label={translateCommunity("Clear search", "खोज हटाएं", "શોધ સાફ કરો")}
+                >
+                  <X size={16}/>
+                </button>
+              )}
+            </label>
 
-    {communitySearch && (
-      <button
-        type="button"
-        className="community-search-clear"
-        onClick={() => setCommunitySearch("")}
-        aria-label={translate(
-          "Clear search",
-          "खोज हटाएं",
-          "શોધ સાફ કરો"
-        )}
-      >
-        <X size={16} />
-      </button>
-    )}
-  </label>
+            <button
+              type="button"
+              className="community-create-icon"
+              onClick={onPost}
+              aria-label={t("createPost")}
+              title={t("createPost")}
+            >
+              <Plus size={25} strokeWidth={2.5}/>
+            </button>
+          </div>
+        </div>
 
-  <button
-    type="button"
-    className="community-create-icon"
-    onClick={onPost}
-    aria-label={t("createPost")}
-    title={t("createPost")}
-  >
-    <Plus size={25} strokeWidth={2.5} />
-  </button>
-</div>
+        <div className="composer-card">
+          {renderMemberAvatar(user, user.name)}
 
+          <button onClick={onPost}>
+            {tx.happening}, {user.name.split(" ")[0]}?
+          </button>
+
+          <button className="composer-photo" onClick={onPost}>
+            <Plus size={16}/> {tx.photo}
+          </button>
+        </div>
+
+        {visibleCommunityPosts.map(post => (
+          <article
+            className="post-card"
+            id={`post-${post.id}`}
+            key={post.id}
+            style={
+              String(post.id) === String(highlightedPostId)
+                ? {
+                    outline: "3px solid #159477",
+                    boxShadow: "0 0 0 5px rgba(21,148,119,0.12)",
+                    scrollMarginTop: "100px"
+                  }
+                : {}
+            }
+          >
          
 <div className="post-author">
   <button
@@ -3728,34 +3748,48 @@ function Community({
               </div>
             )}
           </article>
-        
+        ))}
+
         {visibleCommunityPosts.length === 0 && (
-  <div className="community-search-empty">
-    <Search size={25} />
-    <strong>
-      {translate(
-        "No matching posts",
-        "कोई मिलती-जुलती पोस्ट नहीं मिली",
-        "મેળ ખાતી પોસ્ટ મળી નથી"
-      )}
-    </strong>
+          <div className="community-search-empty">
+            <Search size={25}/>
+            <strong>{translateCommunity("No matching posts", "कोई मिलती-जुलती पोस्ट नहीं मिली", "મેળ ખાતી પોસ્ટ મળી નથી")}</strong>
+            <p>{translateCommunity("Try another keyword or clear your search.", "दूसरा शब्द आज़माएं या खोज हटाएं।", "બીજો શબ્દ અજમાવો અથવા શોધ સાફ કરો.")}</p>
+            <button type="button" onClick={() => setCommunitySearch("")}>{translateCommunity("Clear search", "खोज हटाएं", "શોધ સાફ કરો")}</button>
+          </div>
+        )}
+      </div>
 
-    <p>
-      {translate(
-        "Try another keyword or clear your search.",
-        "दूसरा शब्द आज़माएं या खोज हटाएं।",
-        "બીજો શબ્દ અજમાવો અથવા શોધ સાફ કરો."
-      )}
-    </p>
+      <aside className="community-aside">
+        <div className="aside-card">
+          <span className="eyebrow">{tx.guidelines}</span>
+          <h3>{tx.helpful}</h3>
+          <p>{tx.guidelineText}</p>
 
-    <button
-      type="button"
-      onClick={() => setCommunitySearch("")}
-    >
-      {translate("Clear search", "खोज हटाएं", "શોધ સાફ કરો")}
-    </button>
-  </div>
-)}
+          <div className="guideline-row">
+            <CheckCircle2 size={16}/> {tx.respectful}
+          </div>
+
+          <div className="guideline-row">
+            <CheckCircle2 size={16}/> {tx.authentic}
+          </div>
+
+          <div className="guideline-row">
+            <CheckCircle2 size={16}/> {tx.protect}
+          </div>
+        </div>
+
+        <div className="aside-card soft-aside">
+          <Sparkles size={19}/>
+          <h3>{tx.connections}</h3>
+          <p>{tx.discover}</p>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+
 
 function ServicesPage({
   services,
@@ -3991,11 +4025,7 @@ function ServiceCard({ item, reviews = [], onBook, users = [], onOpenProfile = (
     }
   };
 
-  const translate = (en, hi, gu) => {
-  if (language === "hi") return hi;
-  if (language === "gu") return gu;
-  return en;
-};
+  const tx = translations[language] || translations.en;
 
 const providerUser = users.find(person =>
   (item.providerId &&
