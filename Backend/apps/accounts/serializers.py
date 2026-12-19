@@ -7,6 +7,11 @@ User = get_user_model()
 
 
 class RegisterSerializer(serializers.ModelSerializer):
+    """
+    Registration serializer.
+    Keep only if public registration is required.
+    """
+
     password = serializers.CharField(
         write_only=True,
         required=True,
@@ -43,6 +48,7 @@ class RegisterSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "This email is already registered."
             )
+
         return value
 
     def create(self, validated_data):
@@ -57,8 +63,13 @@ class RegisterSerializer(serializers.ModelSerializer):
 
 
 class ProfileSerializer(serializers.ModelSerializer):
+
+    is_staff = serializers.BooleanField(read_only=True)
+    is_superuser = serializers.BooleanField(read_only=True)
+
     class Meta:
         model = User
+
         fields = [
             "id",
             "username",
@@ -91,16 +102,25 @@ class ProfileSerializer(serializers.ModelSerializer):
 
 
 class ChangePasswordSerializer(serializers.Serializer):
-    old_password = serializers.CharField(write_only=True)
+
+    old_password = serializers.CharField(
+        write_only=True,
+        required=True
+    )
 
     new_password = serializers.CharField(
         write_only=True,
+        required=True,
         validators=[validate_password]
     )
 
-    confirm_password = serializers.CharField(write_only=True)
+    confirm_password = serializers.CharField(
+        write_only=True,
+        required=True
+    )
 
     def validate(self, attrs):
+
         if attrs["new_password"] != attrs["confirm_password"]:
             raise serializers.ValidationError({
                 "confirm_password": "Passwords do not match."
@@ -114,6 +134,7 @@ class ChangePasswordSerializer(serializers.Serializer):
         return attrs
 
     def validate_old_password(self, value):
+
         user = self.context["request"].user
 
         if not user.check_password(value):
