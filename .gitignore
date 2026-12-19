@@ -6,3 +6,6 @@ dist/
 *.local
 .DS_Store
 .vscode/
+
+Backend/venv312_new/
+Backend/apps/accounts/serializers.py.before-admin-role-backup
