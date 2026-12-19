@@ -5491,7 +5491,6 @@ img, video, canvas, iframe { max-width:100%; }
   .community-feed-search input { font-size: 14px; }
 }
 
-
 /* ==========================================================
    ADMIN — WORKER APPLICATION REVIEW
 ========================================================== */
@@ -5645,4 +5644,242 @@ img, video, canvas, iframe { max-width:100%; }
   .worker-request-details { gap: 12px 9px; }
   .worker-request-actions { flex-direction: column; }
   .worker-request-actions > button { width: 100%; }
+}
+/* Dashboard logo: remove forced background and frame */
+.brand-logo {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme="dark"] .brand-logo {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+/* =================================
+   APANASPHERE - POST THREE DOT MENU
+================================= */
+
+.profile-grid-item {
+  position: relative;
+}
+
+.profile-grid-menu-wrap {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 50;
+}
+
+/* Three dot button */
+
+.profile-grid-more {
+  width: 46px;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #111820;
+  color: #ffffff;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  border-radius: 13px;
+  cursor: pointer;
+  padding: 0;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+  transition: background 0.2s ease, transform 0.2s ease;
+}
+
+.profile-grid-more:hover {
+  background: #26323e;
+  transform: scale(1.04);
+}
+
+/* Dropdown menu */
+
+.post-dropdown.profile-grid-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 275px;
+  max-width: calc(100vw - 30px);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: #ffffff;
+  border: 1px solid #eeeeee;
+  border-radius: 18px;
+  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.17);
+  z-index: 100;
+  animation: postMenuAppear 0.18s ease-out;
+}
+
+/* Dropdown options */
+
+.post-dropdown.profile-grid-dropdown button {
+  width: 100%;
+  min-height: 45px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: transparent;
+  color: #333333;
+  border: none;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.post-dropdown.profile-grid-dropdown button:hover {
+  background: #f3f4f6;
+}
+
+/* Emoji styling */
+
+.post-menu-emoji {
+  width: 22px;
+  min-width: 22px;
+  font-size: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Dropdown animation */
+
+@keyframes postMenuAppear {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Mobile responsive */
+
+@media (max-width: 600px) {
+  .profile-grid-more {
+    width: 42px;
+    height: 40px;
+    border-radius: 12px;
+  }
+
+  .post-dropdown.profile-grid-dropdown {
+    width: 255px;
+    padding: 10px;
+  }
+
+  .post-dropdown.profile-grid-dropdown button {
+    min-height: 43px;
+    font-size: 14px;
+    padding: 9px 11px;
+  }
+}
+
+/* Community Three Dot Menu */
+
+.community-post-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 275px;
+  max-width: calc(100vw - 30px);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: #ffffff;
+  border: 1px solid #eeeeee;
+  border-radius: 18px;
+  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.17);
+  z-index: 100;
+}
+
+.community-post-dropdown button {
+  width: 100%;
+  min-height: 45px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: transparent;
+  color: #333333;
+  border: none;
+  border-radius: 10px;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.community-post-dropdown button:hover {
+  background: #f3f4f6;
+}
+
+.community-post-dropdown .post-menu-emoji {
+  width: 22px;
+  min-width: 22px;
+  font-size: 16px;
+}
+
+@media (max-width: 600px) {
+  .community-post-dropdown {
+    width: 255px;
+    padding: 10px;
+  }
+
+  .community-post-dropdown button {
+    min-height: 43px;
+    font-size: 14px;
+  }
+}
+
+/* APANASPHERE LOGO — REMOVE DARK MODE GREEN BOX */
+
+:root[data-theme="dark"] .header-brand {
+  background: transparent !important;
+  background-color: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+}
+
+:root[data-theme="dark"] .header-brand .brand-logo {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+/* Keep logo background transparent in all themes */
+.header-brand,
+.header-brand .brand-logo {
+  background-color: transparent !important;
+}
+
+.service-card .edit-button,
+.service-card button.edit-button {
+  background: #f0f8ff !important;
+  color: #3188d4 !important;
+  border: 1px solid #d5e8f7 !important;
+  border-radius: 13px !important;
+  box-shadow: none !important;
+  height: 40px;
+  min-width: 82px;
+  font-weight: 600;
+}
+
+.service-card .edit-button:hover {
+  background: #e2f1ff !important;
+  border-color: #acd5f5 !important;
 }

@@ -43,7 +43,8 @@
 [32m+[m[32m  password2: "",[m
 [32m+[m[32m  role: "user",[m
 [32m+[m[32m  city: ""[m
-[32m+[m[32m});  const [bookingService, setBookingService] = useState(null);[m
+[32m+[m[32m});
+  const [bookingService, setBookingService] = useState(null);[m
  [m
  const [editingPost, setEditingPost] = useState(null);[m
  const [editPostText, setEditPostText] = useState("");[m
