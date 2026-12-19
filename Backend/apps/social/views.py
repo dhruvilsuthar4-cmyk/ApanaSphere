@@ -6,7 +6,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from rest_framework import generics, permissions, status
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -21,8 +21,26 @@ from .serializers import (
 User = get_user_model()
 
 
+# --------------------------------------------------
+# ACTIVE USER PROTECTION
+# --------------------------------------------------
+
+def ensure_active_user(user):
+    if not user.is_authenticated or not user.is_active:
+        raise PermissionDenied(
+            "Your account is inactive or suspended."
+        )
+
+
+# --------------------------------------------------
+# POST VISIBILITY
+# --------------------------------------------------
+
 def visible_posts_for(user):
-    queryset = Post.objects.filter(is_active=True)
+    queryset = Post.objects.filter(
+        is_active=True,
+        author__is_active=True
+    )
 
     if not user or not user.is_authenticated:
         return queryset.filter(
@@ -42,9 +60,15 @@ def get_accessible_post(user, post_id):
     )
 
 
+# --------------------------------------------------
+# POSTS
+# --------------------------------------------------
+
 class PostListCreateView(generics.ListCreateAPIView):
     serializer_class = PostSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [
+        permissions.IsAuthenticatedOrReadOnly
+    ]
 
     def get_queryset(self):
         user = self.request.user
@@ -53,22 +77,32 @@ class PostListCreateView(generics.ListCreateAPIView):
         author_id = self.request.query_params.get("author")
 
         if author_id:
-            queryset = queryset.filter(author_id=author_id)
+            queryset = queryset.filter(
+                author_id=author_id
+            )
 
         post_type = self.request.query_params.get("type")
 
         if post_type in Post.PostType.values:
-            queryset = queryset.filter(post_type=post_type)
+            queryset = queryset.filter(
+                post_type=post_type
+            )
 
         return queryset.select_related("author")
 
     def perform_create(self, serializer):
-        serializer.save(author=self.request.user)
+        ensure_active_user(self.request.user)
+
+        serializer.save(
+            author=self.request.user
+        )
 
 
 class PostDetailView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = PostSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [
+        permissions.IsAuthenticatedOrReadOnly
+    ]
 
     def get_queryset(self):
         return visible_posts_for(
@@ -76,6 +110,8 @@ class PostDetailView(generics.RetrieveUpdateDestroyAPIView):
         ).select_related("author")
 
     def perform_update(self, serializer):
+        ensure_active_user(self.request.user)
+
         if serializer.instance.author_id != self.request.user.id:
             raise PermissionDenied(
                 "You can only edit your own posts."
@@ -84,6 +120,8 @@ class PostDetailView(generics.RetrieveUpdateDestroyAPIView):
         serializer.save()
 
     def perform_destroy(self, instance):
+        ensure_active_user(self.request.user)
+
         if instance.author_id != self.request.user.id:
             raise PermissionDenied(
                 "You can only delete your own posts."
@@ -95,21 +133,29 @@ class PostDetailView(generics.RetrieveUpdateDestroyAPIView):
         )
 
 
+# --------------------------------------------------
+# FEED
+# --------------------------------------------------
+
 class FeedView(generics.ListAPIView):
     serializer_class = PostSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [
+        permissions.IsAuthenticated
+    ]
 
     def get_queryset(self):
         user = self.request.user
 
         followed_user_ids = Follow.objects.filter(
-            follower=user
+            follower=user,
+            following__is_active=True
         ).values("following_id")
 
         return (
             Post.objects.filter(
                 is_active=True,
-                visibility=Post.Visibility.PUBLIC
+                visibility=Post.Visibility.PUBLIC,
+                author__is_active=True
             )
             .filter(
                 Q(author=user) |
@@ -119,10 +165,18 @@ class FeedView(generics.ListAPIView):
         )
 
 
+# --------------------------------------------------
+# LIKES
+# --------------------------------------------------
+
 class LikeToggleView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [
+        permissions.IsAuthenticated
+    ]
 
     def post(self, request, post_id):
+        ensure_active_user(request.user)
+
         post = get_accessible_post(
             request.user,
             post_id
@@ -151,6 +205,8 @@ class LikeToggleView(APIView):
         )
 
     def delete(self, request, post_id):
+        ensure_active_user(request.user)
+
         post = get_accessible_post(
             request.user,
             post_id
@@ -175,9 +231,15 @@ class LikeToggleView(APIView):
         )
 
 
+# --------------------------------------------------
+# COMMENTS
+# --------------------------------------------------
+
 class CommentListCreateView(generics.ListCreateAPIView):
     serializer_class = CommentSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [
+        permissions.IsAuthenticatedOrReadOnly
+    ]
 
     def get_queryset(self):
         post = get_accessible_post(
@@ -188,10 +250,13 @@ class CommentListCreateView(generics.ListCreateAPIView):
         return Comment.objects.filter(
             post=post,
             is_active=True,
-            parent__isnull=True
+            parent__isnull=True,
+            user__is_active=True
         ).select_related("user", "post")
 
     def perform_create(self, serializer):
+        ensure_active_user(self.request.user)
+
         post = get_accessible_post(
             self.request.user,
             self.kwargs["post_id"]
@@ -205,7 +270,9 @@ class CommentListCreateView(generics.ListCreateAPIView):
 
 class CommentRepliesView(generics.ListAPIView):
     serializer_class = CommentSerializer
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [
+        permissions.AllowAny
+    ]
 
     def get_queryset(self):
         post = get_accessible_post(
@@ -222,14 +289,19 @@ class CommentRepliesView(generics.ListAPIView):
         )
 
         return parent.replies.filter(
-            is_active=True
+            is_active=True,
+            user__is_active=True
         ).select_related("user", "post")
 
 
 class CommentDeleteView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [
+        permissions.IsAuthenticated
+    ]
 
     def delete(self, request, comment_id):
+        ensure_active_user(request.user)
+
         comment = get_object_or_404(
             Comment.objects.select_related("post"),
             pk=comment_id,
@@ -272,10 +344,18 @@ class CommentDeleteView(APIView):
         )
 
 
+# --------------------------------------------------
+# FOLLOW / UNFOLLOW
+# --------------------------------------------------
+
 class FollowToggleView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [
+        permissions.IsAuthenticated
+    ]
 
     def post(self, request, user_id):
+        ensure_active_user(request.user)
+
         target_user = get_object_or_404(
             User,
             pk=user_id,
@@ -283,7 +363,6 @@ class FollowToggleView(APIView):
         )
 
         if target_user == request.user:
-            from rest_framework.exceptions import ValidationError
             raise ValidationError(
                 "You cannot follow yourself."
             )
@@ -310,6 +389,8 @@ class FollowToggleView(APIView):
         )
 
     def delete(self, request, user_id):
+        ensure_active_user(request.user)
+
         target_user = get_object_or_404(
             User,
             pk=user_id
@@ -333,9 +414,15 @@ class FollowToggleView(APIView):
         )
 
 
+# --------------------------------------------------
+# FOLLOWERS / FOLLOWING
+# --------------------------------------------------
+
 class FollowersListView(generics.ListAPIView):
     serializer_class = FollowSerializer
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [
+        permissions.AllowAny
+    ]
 
     def get_queryset(self):
         user_id = self.kwargs["user_id"]
@@ -350,12 +437,17 @@ class FollowersListView(generics.ListAPIView):
             following_id=user_id,
             following__is_active=True,
             follower__is_active=True
-        ).select_related("follower", "following")
+        ).select_related(
+            "follower",
+            "following"
+        )
 
 
 class FollowingListView(generics.ListAPIView):
     serializer_class = FollowSerializer
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [
+        permissions.AllowAny
+    ]
 
     def get_queryset(self):
         user_id = self.kwargs["user_id"]
@@ -370,13 +462,24 @@ class FollowingListView(generics.ListAPIView):
             follower_id=user_id,
             following__is_active=True,
             follower__is_active=True
-        ).select_related("follower", "following")
+        ).select_related(
+            "follower",
+            "following"
+        )
 
+
+# --------------------------------------------------
+# SAVED POSTS
+# --------------------------------------------------
 
 class SavedPostToggleView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [
+        permissions.IsAuthenticated
+    ]
 
     def post(self, request, post_id):
+        ensure_active_user(request.user)
+
         post = get_accessible_post(
             request.user,
             post_id
@@ -404,6 +507,8 @@ class SavedPostToggleView(APIView):
         )
 
     def delete(self, request, post_id):
+        ensure_active_user(request.user)
+
         post = get_accessible_post(
             request.user,
             post_id
@@ -429,25 +534,33 @@ class SavedPostToggleView(APIView):
 
 class MySavedPostsView(generics.ListAPIView):
     serializer_class = SavedPostSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [
+        permissions.IsAuthenticated
+    ]
 
     def get_queryset(self):
         return (
             SavedPost.objects.filter(
                 user=self.request.user,
-                post__is_active=True
+                post__is_active=True,
+                post__author__is_active=True
             )
             .filter(
                 Q(post__visibility=Post.Visibility.PUBLIC) |
                 Q(post__author=self.request.user)
             )
-            .select_related("post", "post__author")
+            .select_related(
+                "post",
+                "post__author"
+            )
         )
 
 
 class MyPostsView(generics.ListAPIView):
     serializer_class = PostSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [
+        permissions.IsAuthenticated
+    ]
 
     def get_queryset(self):
         return Post.objects.filter(

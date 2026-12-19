@@ -1,11 +1,23 @@
-﻿from django.utils import timezone
-from rest_framework import serializers
+﻿
 from django.utils import timezone
+from rest_framework import serializers
+
 from .models import (
     ServiceCategory,
     ServiceListing,
     ServiceBooking,
 )
+
+
+def validate_indian_pincode(value):
+    value = str(value).strip()
+
+    if len(value) != 6 or not value.isdigit() or value[0] == "0":
+        raise serializers.ValidationError(
+            "Enter a valid 6-digit Indian PIN code."
+        )
+
+    return value
 
 
 class ServiceCategorySerializer(serializers.ModelSerializer):
@@ -25,10 +37,9 @@ class ServiceCategorySerializer(serializers.ModelSerializer):
 
 class ServiceListingSerializer(serializers.ModelSerializer):
     provider = serializers.SerializerMethodField()
-
     category_name = serializers.CharField(
         source="category.name",
-        read_only=True
+        read_only=True,
     )
 
     class Meta:
@@ -53,7 +64,6 @@ class ServiceListingSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-
         read_only_fields = [
             "id",
             "provider",
@@ -77,6 +87,9 @@ class ServiceListingSerializer(serializers.ModelSerializer):
                 "This service category is currently unavailable."
             )
         return value
+
+    def validate_pincode(self, value):
+        return validate_indian_pincode(value)
 
     def update(self, instance, validated_data):
         important_fields = {
@@ -118,12 +131,14 @@ class ServiceBookingSerializer(serializers.ModelSerializer):
             is_available=True,
             approval_status=ServiceListing.ApprovalStatus.APPROVED,
             category__is_active=True,
+            provider__is_active=True,
+            provider__is_worker=True,
         )
     )
 
     completion_proof = serializers.ImageField(
         required=False,
-        allow_null=True
+        allow_null=True,
     )
 
     class Meta:
@@ -151,7 +166,6 @@ class ServiceBookingSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-
         read_only_fields = [
             "id",
             "customer",
@@ -185,6 +199,16 @@ class ServiceBookingSerializer(serializers.ModelSerializer):
     def validate_service(self, value):
         request = self.context.get("request")
 
+        if not value.provider.is_active:
+            raise serializers.ValidationError(
+                "This service provider account is unavailable."
+            )
+
+        if not value.provider.is_worker:
+            raise serializers.ValidationError(
+                "This service provider is not an eligible worker."
+            )
+
         if request and value.provider_id == request.user.id:
             raise serializers.ValidationError(
                 "You cannot book your own service."
@@ -197,28 +221,32 @@ class ServiceBookingSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "Booking date and time must be in the future."
             )
-
         return value
 
+    def validate_pincode(self, value):
+        return validate_indian_pincode(value)
+
     def validate_completion_proof(self, value):
-        if value:
-            max_size = 5 * 1024 * 1024
-
-            if value.size > max_size:
-                raise serializers.ValidationError(
-                    "Completion proof image must be 5 MB or smaller."
-                )
-
+        if value and value.size > 5 * 1024 * 1024:
+            raise serializers.ValidationError(
+                "Completion proof image must be 5 MB or smaller."
+            )
         return value
 
     def create(self, validated_data):
+        request = self.context["request"]
+
+        if not request.user.is_active:
+            raise serializers.ValidationError(
+                "Suspended users cannot create bookings."
+            )
+
         service = validated_data["service"]
 
         return ServiceBooking.objects.create(
             **validated_data,
-            customer=self.context["request"].user,
+            customer=request.user,
             service_title=service.title,
             agreed_price=service.price,
         )
-
 

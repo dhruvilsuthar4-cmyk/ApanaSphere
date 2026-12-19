@@ -11,6 +11,41 @@ class WorkerApplicationSerializer(serializers.ModelSerializer):
         read_only=True
     )
 
+    applicant_name = serializers.CharField(
+        source="applicant.display_name",
+        read_only=True
+    )
+
+    applicant_email = serializers.EmailField(
+        source="applicant.email",
+        read_only=True
+    )
+
+    applicant_phone = serializers.CharField(
+        source="applicant.phone_number",
+        read_only=True
+    )
+
+    applicant_state = serializers.CharField(
+        source="applicant.state",
+        read_only=True
+    )
+
+    applicant_district = serializers.CharField(
+        source="applicant.district",
+        read_only=True
+    )
+
+    applicant_city = serializers.CharField(
+        source="applicant.city",
+        read_only=True
+    )
+
+    applicant_pincode = serializers.CharField(
+        source="applicant.pincode",
+        read_only=True
+    )
+
     class Meta:
         model = WorkerApplication
 
@@ -18,6 +53,13 @@ class WorkerApplicationSerializer(serializers.ModelSerializer):
             "id",
             "applicant",
             "applicant_username",
+            "applicant_name",
+            "applicant_email",
+            "applicant_phone",
+            "applicant_state",
+            "applicant_district",
+            "applicant_city",
+            "applicant_pincode",
             "skills",
             "experience_years",
             "experience_details",
@@ -34,6 +76,13 @@ class WorkerApplicationSerializer(serializers.ModelSerializer):
             "id",
             "applicant",
             "applicant_username",
+            "applicant_name",
+            "applicant_email",
+            "applicant_phone",
+            "applicant_state",
+            "applicant_district",
+            "applicant_city",
+            "applicant_pincode",
             "status",
             "admin_note",
             "reviewed_by",

@@ -47,7 +47,6 @@ class RegisterSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         validated_data.pop("password2")
-
         password = validated_data.pop("password")
 
         user = User(**validated_data)
@@ -68,6 +67,8 @@ class ProfileSerializer(serializers.ModelSerializer):
             "phone_number",
             "bio",
             "avatar",
+            "is_staff",
+            "is_superuser",
             "is_worker",
             "is_verified",
             "state",
@@ -76,21 +77,27 @@ class ProfileSerializer(serializers.ModelSerializer):
             "pincode",
             "created_at",
         ]
+
         read_only_fields = [
             "id",
             "username",
             "email",
+            "is_staff",
+            "is_superuser",
             "is_worker",
             "is_verified",
             "created_at",
         ]
 
+
 class ChangePasswordSerializer(serializers.Serializer):
     old_password = serializers.CharField(write_only=True)
+
     new_password = serializers.CharField(
         write_only=True,
         validators=[validate_password]
     )
+
     confirm_password = serializers.CharField(write_only=True)
 
     def validate(self, attrs):

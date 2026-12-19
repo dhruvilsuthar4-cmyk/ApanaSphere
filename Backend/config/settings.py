@@ -36,6 +36,7 @@ INSTALLED_APPS = [
     "apps.accounts.apps.AccountsConfig",
     "apps.social.apps.SocialConfig",
     "apps.work.apps.WorkConfig",
+    "apps.notifications.apps.NotificationsConfig",
 ]
 
 # Middleware

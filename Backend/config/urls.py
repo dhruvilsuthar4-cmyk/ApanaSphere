@@ -15,12 +15,15 @@ urlpatterns = [
     # Social API
     path("api/social/", include("apps.social.urls")),
 
+    # Notifications API
+    path("api/notifications/", include("apps.notifications.urls")),
+
     # Work / Services API
     path("api/work/", include("apps.work.urls")),
 ]
 
 
-# Media files (profile avatars, social posts and work services)
+# Media files
 if settings.DEBUG:
     urlpatterns += static(
         settings.MEDIA_URL,

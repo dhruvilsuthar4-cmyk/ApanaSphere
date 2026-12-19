@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+﻿import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import {
@@ -26,22 +26,119 @@ const STORAGE = {
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/$/, "");
 
-async function apiRequest(path, options = {}) {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers || {})
-    }
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const detail = data.detail || data.message || Object.entries(data)
-      .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(", ") : value}`)
-      .join(" | ");
-    throw new Error(detail || `Request failed (${response.status}).`);
+// Shared refresh request prevents several simultaneous 401 responses
+// from triggering multiple refresh-token requests.
+let refreshPromise = null;
+
+function readApiSession() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE.session) || "null");
+  } catch {
+    return null;
   }
-  return data;
+}
+
+function buildApiError(data, status) {
+  const detail = data.detail || data.message || Object.entries(data)
+    .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(", ") : value}`)
+    .join(" | ");
+  return new Error(detail || `Request failed (${status}).`);
+}
+
+async function refreshApiAccessToken() {
+  const session = readApiSession();
+  if (!session?.refresh) {
+    throw new Error("Your session has expired. Please log in again.");
+  }
+
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      const response = await fetch(`${API_BASE_URL}/api/accounts/token/refresh/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh: session.refresh })
+      });
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok || !data.access) {
+        throw buildApiError(data, response.status);
+      }
+
+      // Keep the latest session fields and update only the JWT values.
+      const latestSession = readApiSession() || session;
+      const updatedSession = {
+        ...latestSession,
+        access: data.access,
+        refresh: data.refresh || latestSession.refresh
+      };
+      localStorage.setItem(STORAGE.session, JSON.stringify(updatedSession));
+      return data.access;
+    })();
+  }
+
+  try {
+    return await refreshPromise;
+  } finally {
+    refreshPromise = null;
+  }
+}
+
+async function apiRequest(path, options = {}) {
+  const url = `${API_BASE_URL}${path}`;
+  const authEndpoints = [
+    "/api/accounts/login/",
+    "/api/accounts/register/",
+    "/api/accounts/token/refresh/",
+    "/api/accounts/logout/"
+  ];
+  const isAuthEndpoint = authEndpoints.some(endpoint => path.includes(endpoint));
+
+  const send = async (accessToken = null) => {
+  const headers = {
+  ...(options.headers || {})
+};
+
+const isFormData = options.body instanceof FormData;
+
+if (!isFormData && options.body != null) {
+  const hasContentType = Object.keys(headers).some(
+    key => key.toLowerCase() === "content-type"
+  );
+
+  if (!hasContentType) {
+    headers["Content-Type"] = "application/json";
+  }
+}
+
+    // On retry, replace any stale Authorization header with the new token.
+    if (accessToken) {
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === "authorization") delete headers[key];
+      }
+      headers.Authorization = `Bearer ${accessToken}`;
+    }
+
+    const response = await fetch(url, { ...options, headers });
+    const data = await response.json().catch(() => ({}));
+    return { response, data };
+  };
+
+  let result = await send();
+
+  if (result.response.status === 401 && !isAuthEndpoint) {
+    try {
+      const newAccessToken = await refreshApiAccessToken();
+      result = await send(newAccessToken);
+    } catch (error) {
+      throw new Error(error.message || "Your session has expired. Please log in again.");
+    }
+  }
+
+  if (!result.response.ok) {
+    throw buildApiError(result.data, result.response.status);
+  }
+
+  return result.data;
 }
 
 const starterUsers = [
@@ -202,6 +299,7 @@ const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [showPublicAuth, setShowPublicAuth] = useState(false);
   const [selectedAuthRole, setSelectedAuthRole] = useState("user");
   const [authError, setAuthError] = useState("");
+  const [authSuccess, setAuthSuccess] = useState("");
   const [page, setPage] = useState("Community");
   const [viewedProfileId, setViewedProfileId] = useState(null);
   const [sharedPostId, setSharedPostId] = useState(() => {
@@ -239,7 +337,11 @@ const [notificationsOpen, setNotificationsOpen] = useState(false);
     password: "",
     password2: "",
     role: "user",
-    city: ""
+    city: "",
+    skills: "",
+    experience_years: "0",
+    experience_details: "",
+    application_note: ""
   });
   const [bookingService, setBookingService] = useState(null);
   const [editingServiceId, setEditingServiceId] = useState(null);
@@ -553,6 +655,7 @@ function deleteNotification(id) {
   async function submitAuth(event) {
     event.preventDefault();
     setAuthError("");
+    setAuthSuccess("");
 
     const username = authForm.username.trim();
     const email = authForm.email.trim().toLowerCase();
@@ -564,6 +667,10 @@ function deleteNotification(id) {
     }
 
     if (authMode === "register") {
+      if (selectedAuthRole === "admin") {
+        setAuthError("Admin accounts are created by the platform administrator.");
+        return;
+      }
       if (!authForm.name.trim()) {
         setAuthError("Please enter your full name.");
         return;
@@ -575,6 +682,12 @@ function deleteNotification(id) {
       if (password !== authForm.password2) {
         setAuthError("Passwords do not match.");
         return;
+      }
+      if (selectedAuthRole === "services") {
+        if (!authForm.skills.trim() || !authForm.experience_details.trim()) {
+          setAuthError("Please add your skills and experience details for the worker application.");
+          return;
+        }
       }
     }
 
@@ -600,6 +713,31 @@ function deleteNotification(id) {
 
       if (!tokens.access) {
         throw new Error("Login response did not include an access token.");
+      }
+
+      // A worker first creates a normal account, then submits the separate
+      // WorkerApplication record. The backend grants worker access only after
+      // an administrator approves that application.
+      if (authMode === "register" && selectedAuthRole === "services") {
+        await apiRequest("/api/accounts/worker/apply/", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${tokens.access}` },
+          body: JSON.stringify({
+            skills: authForm.skills.trim(),
+            experience_years: Number(authForm.experience_years || 0),
+            experience_details: authForm.experience_details.trim(),
+            application_note: authForm.application_note.trim()
+          })
+        });
+
+        setAuthMode("login");
+        setAuthForm({
+          name: "", username, email: "", password: "", password2: "",
+          role: "services", city: "", skills: "", experience_years: "0",
+          experience_details: "", application_note: ""
+        });
+        setAuthSuccess("Your account has been created and your worker application has been submitted. You can sign in as a Worker after admin approval.");
+        return;
       }
 
       const profile = await apiRequest("/api/accounts/profile/", {
@@ -632,6 +770,9 @@ function deleteNotification(id) {
       if (user.role !== selectedAuthRole) {
         const expected = selectedAuthRole === "admin" ? "administrator"
           : selectedAuthRole === "services" ? "worker" : "user";
+        if (selectedAuthRole === "services" && authMode === "login") {
+          throw new Error("Your worker application may still be pending. Worker access becomes available after admin approval. Please sign in through User access until approval.");
+        }
         throw new Error(`This account is not registered as a ${expected}. Please use the correct login access.`);
       }
 
@@ -648,13 +789,9 @@ function deleteNotification(id) {
       });
       setShowPublicAuth(false);
       setAuthForm({
-        name: "",
-        username: "",
-        email: "",
-        password: "",
-        password2: "",
-        role: "user",
-        city: ""
+        name: "", username: "", email: "", password: "", password2: "",
+        role: "user", city: "", skills: "", experience_years: "0",
+        experience_details: "", application_note: ""
       });
       setPage(sharedPostId ? "Community" : user.role === "admin" ? "Overview" : "Community");
     } catch (error) {
@@ -732,8 +869,8 @@ function publishPost(event) {
   navigate("Community");
   notify(tx(
     "Your post is now visible in the community.",
-    "आपकी पोस्ट अब कम्युनिटी में दिखाई दे रही है।",
-    "તમારી પોસ્ટ હવે કમ્યુનિટીમાં દેખાઈ રહી છે."
+    "à¤†à¤ªà¤•à¥€ à¤ªà¥‹à¤¸à¥à¤Ÿ à¤…à¤¬ à¤•à¤®à¥à¤¯à¥à¤¨à¤¿à¤Ÿà¥€ à¤®à¥‡à¤‚ à¤¦à¤¿à¤–à¤¾à¤ˆ à¤¦à¥‡ à¤°à¤¹à¥€ à¤¹à¥ˆà¥¤",
+    "àª¤àª®àª¾àª°à«€ àªªà«‹àª¸à«àªŸ àª¹àªµà«‡ àª•àª®à«àª¯à«àª¨àª¿àªŸà«€àª®àª¾àª‚ àª¦à«‡àª–àª¾àªˆ àª°àª¹à«€ àª›à«‡."
   ));
 }
 
@@ -1231,16 +1368,16 @@ function publishService(event) {
 
   function captureBookingLocation() {
     if (!navigator.geolocation) {
-      setBookingLocationStatus(tx("Location is not supported by this browser. Enter your address manually.", "इस ब्राउज़र में लोकेशन सपोर्ट नहीं है। पता खुद भरें।", "આ બ્રાઉઝરમાં લોકેશન સપોર્ટ નથી. સરનામું જાતે લખો."));
+      setBookingLocationStatus(tx("Location is not supported by this browser. Enter your address manually.", "à¤‡à¤¸ à¤¬à¥à¤°à¤¾à¤‰à¤œà¤¼à¤° à¤®à¥‡à¤‚ à¤²à¥‹à¤•à¥‡à¤¶à¤¨ à¤¸à¤ªà¥‹à¤°à¥à¤Ÿ à¤¨à¤¹à¥€à¤‚ à¤¹à¥ˆà¥¤ à¤ªà¤¤à¤¾ à¤–à¥à¤¦ à¤­à¤°à¥‡à¤‚à¥¤", "àª† àª¬à«àª°àª¾àª‰àªàª°àª®àª¾àª‚ àª²à«‹àª•à«‡àª¶àª¨ àª¸àªªà«‹àª°à«àªŸ àª¨àª¥à«€. àª¸àª°àª¨àª¾àª®à«àª‚ àªœàª¾àª¤à«‡ àª²àª–à«‹."));
       return;
     }
-    setBookingLocationStatus(tx("Requesting location permission...", "लोकेशन की अनुमति मांगी जा रही है...", "લોકેશનની પરવાનગી માંગવામાં આવી રહી છે..."));
+    setBookingLocationStatus(tx("Requesting location permission...", "à¤²à¥‹à¤•à¥‡à¤¶à¤¨ à¤•à¥€ à¤…à¤¨à¥à¤®à¤¤à¤¿ à¤®à¤¾à¤‚à¤—à¥€ à¤œà¤¾ à¤°à¤¹à¥€ à¤¹à¥ˆ...", "àª²à«‹àª•à«‡àª¶àª¨àª¨à«€ àªªàª°àªµàª¾àª¨àª—à«€ àª®àª¾àª‚àª—àªµàª¾àª®àª¾àª‚ àª†àªµà«€ àª°àª¹à«€ àª›à«‡..."));
     navigator.geolocation.getCurrentPosition(
       position => {
         setBookingAddressForm(prev => ({ ...prev, latitude: position.coords.latitude, longitude: position.coords.longitude }));
-        setBookingLocationStatus(tx("Location captured. Please also enter your full house address.", "लोकेशन मिल गई। कृपया घर का पूरा पता भी भरें।", "લોકેશન મળી ગઈ. કૃપા કરીને ઘરનું પૂરું સરનામું પણ લખો."));
+        setBookingLocationStatus(tx("Location captured. Please also enter your full house address.", "à¤²à¥‹à¤•à¥‡à¤¶à¤¨ à¤®à¤¿à¤² à¤—à¤ˆà¥¤ à¤•à¥ƒà¤ªà¤¯à¤¾ à¤˜à¤° à¤•à¤¾ à¤ªà¥‚à¤°à¤¾ à¤ªà¤¤à¤¾ à¤­à¥€ à¤­à¤°à¥‡à¤‚à¥¤", "àª²à«‹àª•à«‡àª¶àª¨ àª®àª³à«€ àª—àªˆ. àª•à«ƒàªªàª¾ àª•àª°à«€àª¨à«‡ àª˜àª°àª¨à«àª‚ àªªà«‚àª°à«àª‚ àª¸àª°àª¨àª¾àª®à«àª‚ àªªàª£ àª²àª–à«‹."));
       },
-      () => setBookingLocationStatus(tx("Location permission was not granted. Please enter your address manually.", "लोकेशन की अनुमति नहीं मिली। कृपया पता खुद भरें।", "લોકેશનની પરવાનગી મળી નથી. કૃપા કરીને સરનામું જાતે લખો.")),
+      () => setBookingLocationStatus(tx("Location permission was not granted. Please enter your address manually.", "à¤²à¥‹à¤•à¥‡à¤¶à¤¨ à¤•à¥€ à¤…à¤¨à¥à¤®à¤¤à¤¿ à¤¨à¤¹à¥€à¤‚ à¤®à¤¿à¤²à¥€à¥¤ à¤•à¥ƒà¤ªà¤¯à¤¾ à¤ªà¤¤à¤¾ à¤–à¥à¤¦ à¤­à¤°à¥‡à¤‚à¥¤", "àª²à«‹àª•à«‡àª¶àª¨àª¨à«€ àªªàª°àªµàª¾àª¨àª—à«€ àª®àª³à«€ àª¨àª¥à«€. àª•à«ƒàªªàª¾ àª•àª°à«€àª¨à«‡ àª¸àª°àª¨àª¾àª®à«àª‚ àªœàª¾àª¤à«‡ àª²àª–à«‹.")),
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
     );
   }
@@ -1249,7 +1386,7 @@ function confirmBooking(event) {
   event.preventDefault();
   if (!bookingService) return;
   if (!bookingAddressForm.address.trim() || !bookingAddressForm.phone.trim()) {
-    return notify(tx("Please enter your complete home address and contact number.", "कृपया घर का पूरा पता और संपर्क नंबर भरें।", "કૃપા કરીને ઘરનું પૂરું સરનામું અને સંપર્ક નંબર લખો."));
+    return notify(tx("Please enter your complete home address and contact number.", "à¤•à¥ƒà¤ªà¤¯à¤¾ à¤˜à¤° à¤•à¤¾ à¤ªà¥‚à¤°à¤¾ à¤ªà¤¤à¤¾ à¤”à¤° à¤¸à¤‚à¤ªà¤°à¥à¤• à¤¨à¤‚à¤¬à¤° à¤­à¤°à¥‡à¤‚à¥¤", "àª•à«ƒàªªàª¾ àª•àª°à«€àª¨à«‡ àª˜àª°àª¨à«àª‚ àªªà«‚àª°à«àª‚ àª¸àª°àª¨àª¾àª®à«àª‚ àª…àª¨à«‡ àª¸àª‚àªªàª°à«àª• àª¨àª‚àª¬àª° àª²àª–à«‹."));
   }
 
   const providerUser = users.find(
@@ -1259,7 +1396,7 @@ function confirmBooking(event) {
   if (providerUser) {
     addNotification(
       providerUser.id,
-      tx("New Booking Request", "नई बुकिंग रिक्वेस्ट", "નવી બુકિંગ વિનંતી"),
+      tx("New Booking Request", "à¤¨à¤ˆ à¤¬à¥à¤•à¤¿à¤‚à¤— à¤°à¤¿à¤•à¥à¤µà¥‡à¤¸à¥à¤Ÿ", "àª¨àªµà«€ àª¬à«àª•àª¿àª‚àª— àªµàª¿àª¨àª‚àª¤à«€"),
       `${currentUser.name} requested ${bookingService.title}.`,
       "booking",
       "My bookings"
@@ -1267,31 +1404,18 @@ function confirmBooking(event) {
   }
 
   setBookings(prev => [{
-    id: crypto.randomUUID(),
-    serviceId: bookingService.id,
-    title: bookingService.title,
-    provider: bookingService.provider,
-    providerEmail: providerUser?.email || "",
-    customer: currentUser.name,
-    customerEmail: currentUser.email,
-    city: currentUser.city || bookingService.city || "",
-    customerAddress: bookingAddressForm.address.trim(),
-    customerLandmark: bookingAddressForm.landmark.trim(),
-    customerPhone: bookingAddressForm.phone.trim(),
-    customerLatitude: bookingAddressForm.latitude,
-    customerLongitude: bookingAddressForm.longitude,
-    price: bookingService.price ?? "",
-    description: bookingService.description || "",
-    status: "Requested",
-    createdAt: new Date().toISOString()
-  }, ...prev]);
+  id: crypto.randomUUID(),
+  // booking details...
+  status: "Requested",
+  createdAt: new Date().toISOString()
+}, ...prev]);
 
   setBookingService(null);
 
   notify(tx(
     "Booking request sent. You can track it in My bookings.",
-    "बुकिंग अनुरोध भेज दिया गया है। आप इसे My Bookings में देख सकते हैं।",
-    "બુકિંગ વિનંતી મોકલી દેવામાં આવી છે. તમે તેને My Bookings માં જોઈ શકો છો."
+    "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤…à¤¨à¥à¤°à¥‹à¤§ à¤­à¥‡à¤œ à¤¦à¤¿à¤¯à¤¾ à¤—à¤¯à¤¾ à¤¹à¥ˆà¥¤ à¤†à¤ª à¤‡à¤¸à¥‡ My Bookings à¤®à¥‡à¤‚ à¤¦à¥‡à¤– à¤¸à¤•à¤¤à¥‡ à¤¹à¥ˆà¤‚à¥¤",
+    "àª¬à«àª•àª¿àª‚àª— àªµàª¿àª¨àª‚àª¤à«€ àª®à«‹àª•àª²à«€ àª¦à«‡àªµàª¾àª®àª¾àª‚ àª†àªµà«€ àª›à«‡. àª¤àª®à«‡ àª¤à«‡àª¨à«‡ My Bookings àª®àª¾àª‚ àªœà«‹àªˆ àª¶àª•à«‹ àª›à«‹."
   ));
 }
 
@@ -1301,7 +1425,7 @@ function saveBookingReview(id, rating, description) {
   if (!booking || booking.status !== "Completed" || booking.review) return;
   const cleanDescription = String(description || "").trim();
   if (!Number.isInteger(rating) || rating < 1 || rating > 5 || !cleanDescription) {
-    notify(tx("Please select a rating and write your feedback.", "कृपया रेटिंग चुनें और अपना फीडबैक लिखें।", "કૃપા કરીને રેટિંગ પસંદ કરો અને તમારો પ્રતિસાદ લખો."));
+    notify(tx("Please select a rating and write your feedback.", "à¤•à¥ƒà¤ªà¤¯à¤¾ à¤°à¥‡à¤Ÿà¤¿à¤‚à¤— à¤šà¥à¤¨à¥‡à¤‚ à¤”à¤° à¤…à¤ªà¤¨à¤¾ à¤«à¥€à¤¡à¤¬à¥ˆà¤• à¤²à¤¿à¤–à¥‡à¤‚à¥¤", "àª•à«ƒàªªàª¾ àª•àª°à«€àª¨à«‡ àª°à«‡àªŸàª¿àª‚àª— àªªàª¸àª‚àª¦ àª•àª°à«‹ àª…àª¨à«‡ àª¤àª®àª¾àª°à«‹ àªªà«àª°àª¤àª¿àª¸àª¾àª¦ àª²àª–à«‹."));
     return;
   }
   const reviewCreatedAt = new Date().toISOString();
@@ -1326,7 +1450,7 @@ function saveBookingReview(id, rating, description) {
   if (providerUser && String(providerUser.id) !== String(currentUser?.id)) {
     addNotification(
       providerUser.id,
-      tx("New Service Feedback", "नई सर्विस प्रतिक्रिया", "નવો સર્વિસ પ્રતિસાદ"),
+      tx("New Service Feedback", "à¤¨à¤ˆ à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤ªà¥à¤°à¤¤à¤¿à¤•à¥à¤°à¤¿à¤¯à¤¾", "àª¨àªµà«‹ àª¸àª°à«àªµàª¿àª¸ àªªà«àª°àª¤àª¿àª¸àª¾àª¦"),
       feedbackMessage,
       "review",
       "My bookings",
@@ -1339,7 +1463,7 @@ function saveBookingReview(id, rating, description) {
   users.filter(user => user.role === "admin" && String(user.id) !== String(currentUser?.id) && String(user.id) !== String(providerUser?.id || ""))
     .forEach(adminUser => addNotification(
       adminUser.id,
-      tx("New Service Feedback", "नई सर्विस प्रतिक्रिया", "નવો સર્વિસ પ્રતિસાદ"),
+      tx("New Service Feedback", "à¤¨à¤ˆ à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤ªà¥à¤°à¤¤à¤¿à¤•à¥à¤°à¤¿à¤¯à¤¾", "àª¨àªµà«‹ àª¸àª°à«àªµàª¿àª¸ àªªà«àª°àª¤àª¿àª¸àª¾àª¦"),
       feedbackMessage,
       "review",
       "My bookings",
@@ -1347,7 +1471,7 @@ function saveBookingReview(id, rating, description) {
       { bookingId: booking.id, rating }
     ));
 
-  notify(tx("Thank you! Your review has been submitted.", "धन्यवाद! आपका रिव्यू सबमिट हो गया।", "આભાર! તમારો રિવ્યૂ સબમિટ થયો."));
+  notify(tx("Thank you! Your review has been submitted.", "à¤§à¤¨à¥à¤¯à¤µà¤¾à¤¦! à¤†à¤ªà¤•à¤¾ à¤°à¤¿à¤µà¥à¤¯à¥‚ à¤¸à¤¬à¤®à¤¿à¤Ÿ à¤¹à¥‹ à¤—à¤¯à¤¾à¥¤", "àª†àª­àª¾àª°! àª¤àª®àª¾àª°à«‹ àª°àª¿àªµà«àª¯à«‚ àª¸àª¬àª®àª¿àªŸ àª¥àª¯à«‹."));
 }
 
 function moderateBookingReview(id, hidden) {
@@ -1407,7 +1531,7 @@ function updateBooking(id, status) {
   if (recipient && String(recipient.id) !== String(currentUser?.id)) {
     addNotification(
       recipient.id,
-      tx("Booking Update", "बुकिंग अपडेट", "બુકિંગ અપડેટ"),
+      tx("Booking Update", "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤…à¤ªà¤¡à¥‡à¤Ÿ", "àª¬à«àª•àª¿àª‚àª— àª…àªªàª¡à«‡àªŸ"),
       `${booking.title} - ${status}`,
       "booking",
       "My bookings"
@@ -1415,11 +1539,11 @@ function updateBooking(id, status) {
   }
 
   const message = {
-    Accepted: tx("Booking accepted.", "बुकिंग स्वीकार कर ली गई।", "બુકિંગ સ્વીકારાયું."),
-    Declined: tx("Booking declined.", "बुकिंग अस्वीकार कर दी गई।", "બુકિંગ નકારાયું."),
-    Completed: tx("Booking marked as completed.", "बुकिंग पूरी हुई मार्क कर दी गई।", "બુકિંગ પૂર્ણ થયું."),
-    Cancelled: tx("Booking request cancelled.", "बुकिंग अनुरोध रद्द कर दिया गया।", "બુકિંગ વિનંતી રદ થઈ."),
-    Requested: tx("Booking requested.", "बुकिंग अनुरोध किया गया।", "બુકિંગ વિનંતી કરાઈ.")
+    Accepted: tx("Booking accepted.", "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤¸à¥à¤µà¥€à¤•à¤¾à¤° à¤•à¤° à¤²à¥€ à¤—à¤ˆà¥¤", "àª¬à«àª•àª¿àª‚àª— àª¸à«àªµà«€àª•àª¾àª°àª¾àª¯à«àª‚."),
+    Declined: tx("Booking declined.", "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤…à¤¸à¥à¤µà¥€à¤•à¤¾à¤° à¤•à¤° à¤¦à¥€ à¤—à¤ˆà¥¤", "àª¬à«àª•àª¿àª‚àª— àª¨àª•àª¾àª°àª¾àª¯à«àª‚."),
+    Completed: tx("Booking marked as completed.", "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤ªà¥‚à¤°à¥€ à¤¹à¥à¤ˆ à¤®à¤¾à¤°à¥à¤• à¤•à¤° à¤¦à¥€ à¤—à¤ˆà¥¤", "àª¬à«àª•àª¿àª‚àª— àªªà«‚àª°à«àª£ àª¥àª¯à«àª‚."),
+    Cancelled: tx("Booking request cancelled.", "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤…à¤¨à¥à¤°à¥‹à¤§ à¤°à¤¦à¥à¤¦ à¤•à¤° à¤¦à¤¿à¤¯à¤¾ à¤—à¤¯à¤¾à¥¤", "àª¬à«àª•àª¿àª‚àª— àªµàª¿àª¨àª‚àª¤à«€ àª°àª¦ àª¥àªˆ."),
+    Requested: tx("Booking requested.", "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤…à¤¨à¥à¤°à¥‹à¤§ à¤•à¤¿à¤¯à¤¾ à¤—à¤¯à¤¾à¥¤", "àª¬à«àª•àª¿àª‚àª— àªµàª¿àª¨àª‚àª¤à«€ àª•àª°àª¾àªˆ.")
   };
 
   notify(message[status] || `Booking ${status.toLowerCase()}.`);
@@ -1434,6 +1558,7 @@ if (!currentUser) {
           setSelectedAuthRole(role);
           setAuthMode(mode);
           setAuthError("");
+          setAuthSuccess("");
           setAuthForm({
             name: "",
             username: "",
@@ -1457,15 +1582,18 @@ if (!currentUser) {
       onBack={() => {
         setShowPublicAuth(false);
         setAuthError("");
+        setAuthSuccess("");
         setAuthMode("login");
       }}
       setMode={mode => {
         setAuthMode(mode);
         setAuthError("");
+        setAuthSuccess("");
       }}
       form={authForm}
       setForm={setAuthForm}
       error={authError}
+      success={authSuccess}
       onSubmit={submitAuth}
     />
   );
@@ -1486,16 +1614,16 @@ const navItems = isAdmin
         { label: "Discover work & services", title: t("discoverWorkServices"), icon: Compass },
         { label: "My work listings", title: t("myWorkListings"), icon: BriefcaseBusiness },
         { label: "Community", title: t("community"), icon: Users },
-        { label: "Messages", title: tx("Messages", "संदेश", "સંદેશા"), icon: MessageSquareText },
-        { label: "Search", title: tx("Search", "खोजें", "શોધો"), icon: Search},
+        { label: "Messages", title: tx("Messages", "à¤¸à¤‚à¤¦à¥‡à¤¶", "àª¸àª‚àª¦à«‡àª¶àª¾"), icon: MessageSquareText },
+        { label: "Search", title: tx("Search", "à¤–à¥‹à¤œà¥‡à¤‚", "àª¶à«‹àª§à«‹"), icon: Search},
        { label: "My bookings", title: t("myBookings"), icon: FileText },
         { label: "Profile", title: t("profile"), icon: CircleUserRound }
       ]
     : [
         { label: "Overview", title: t("overview"), icon: Home },
         { label: "Community", title: t("community"), icon: Users },
-        { label: "Messages", title: tx("Messages", "संदेश", "સંદેશા"), icon: MessageSquareText },
-        {label: "Search",title: tx("Search", "खोजें", "શોધો"), icon: Search},
+        { label: "Messages", title: tx("Messages", "à¤¸à¤‚à¤¦à¥‡à¤¶", "àª¸àª‚àª¦à«‡àª¶àª¾"), icon: MessageSquareText },
+        {label: "Search",title: tx("Search", "à¤–à¥‹à¤œà¥‡à¤‚", "àª¶à«‹àª§à«‹"), icon: Search},
        { label: "Discover work & services", title: t("discoverWorkServices"), icon: Compass },
         { label: "My bookings", title: t("myBookings"), icon: FileText },
         { label: "Profile", title: t("profile"), icon: CircleUserRound }
@@ -1512,7 +1640,7 @@ return (
         >
           <img
             className="brand-logo"
-            src="/apanasphere-logo.jpg"
+            src="/apanasphere-logo-light.png"
             alt="ApanaSphere"
           />
         </button>
@@ -1520,10 +1648,10 @@ return (
         <div className="topbar-heading">
           <span className="eyebrow">
             {isAdmin
-              ? tx("ADMIN MODULE", "एडमिन मॉड्यूल", "એડમિન મોડ્યુલ")
+              ? tx("ADMIN MODULE", "à¤à¤¡à¤®à¤¿à¤¨ à¤®à¥‰à¤¡à¥à¤¯à¥‚à¤²", "àªàª¡àª®àª¿àª¨ àª®à«‹àª¡à«àª¯à«àª²")
               : isProvider
-                ? tx("WORK MODULE", "वर्क मॉड्यूल", "વર્ક મોડ્યુલ")
-                : tx("YOUR COMMUNITY", "आपकी कम्युनिटी", "તમારી કમ્યુનિટી")}
+                ? tx("WORK MODULE", "à¤µà¤°à¥à¤• à¤®à¥‰à¤¡à¥à¤¯à¥‚à¤²", "àªµàª°à«àª• àª®à«‹àª¡à«àª¯à«àª²")
+                : tx("YOUR COMMUNITY", "à¤†à¤ªà¤•à¥€ à¤•à¤®à¥à¤¯à¥à¤¨à¤¿à¤Ÿà¥€", "àª¤àª®àª¾àª°à«€ àª•àª®à«àª¯à«àª¨àª¿àªŸà«€")}
           </span>
 
           <h1>
@@ -1531,15 +1659,15 @@ return (
               "Overview": t("overview"),
               "Community": t("community"),
               "Discover work & services": t("discover"),
-              "Search": tx("Search", "खोजें", "શોધો"),
-              "Messages": tx("Messages", "संदेश", "સંદેશા"),
+              "Search": tx("Search", "à¤–à¥‹à¤œà¥‡à¤‚", "àª¶à«‹àª§à«‹"),
+              "Messages": tx("Messages", "à¤¸à¤‚à¤¦à¥‡à¤¶", "àª¸àª‚àª¦à«‡àª¶àª¾"),
               "My bookings": t("bookings"),
               "Profile": t("profile"),
-              "User management": tx("User management", "यूज़र मैनेजमेंट", "યુઝર મેનેજમેન્ટ"),
-              "Analytics": tx("Analytics", "एनालिटिक्स", "એનાલિટિક્સ"),
-              "Work moderation": tx("Work moderation", "वर्क मॉडरेशन", "વર્ક મોડરેશન"),
-              "Post moderation": tx("Post moderation", "पोस्ट मॉडरेशन", "પોસ્ટ મૉડરેશન"), 
-              "My work listings": tx("My work listings", "मेरी वर्क लिस्टिंग", "મારી વર્ક લિસ્ટિંગ")
+              "User management": tx("User management", "à¤¯à¥‚à¤œà¤¼à¤° à¤®à¥ˆà¤¨à¥‡à¤œà¤®à¥‡à¤‚à¤Ÿ", "àª¯à«àªàª° àª®à«‡àª¨à«‡àªœàª®à«‡àª¨à«àªŸ"),
+              "Analytics": tx("Analytics", "à¤à¤¨à¤¾à¤²à¤¿à¤Ÿà¤¿à¤•à¥à¤¸", "àªàª¨àª¾àª²àª¿àªŸàª¿àª•à«àª¸"),
+              "Work moderation": tx("Work moderation", "à¤µà¤°à¥à¤• à¤®à¥‰à¤¡à¤°à¥‡à¤¶à¤¨", "àªµàª°à«àª• àª®à«‹àª¡àª°à«‡àª¶àª¨"),
+              "Post moderation": tx("Post moderation", "à¤ªà¥‹à¤¸à¥à¤Ÿ à¤®à¥‰à¤¡à¤°à¥‡à¤¶à¤¨", "àªªà«‹àª¸à«àªŸ àª®à«‰àª¡àª°à«‡àª¶àª¨"), 
+              "My work listings": tx("My work listings", "à¤®à¥‡à¤°à¥€ à¤µà¤°à¥à¤• à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤—", "àª®àª¾àª°à«€ àªµàª°à«àª• àª²àª¿àª¸à«àªŸàª¿àª‚àª—")
             }[page] || page)}
           </h1>
         </div>
@@ -1561,11 +1689,11 @@ return (
             className="icon-button theme-toggle"
             onClick={toggleTheme}
             aria-label={theme === "light"
-              ? tx("Switch to dark mode", "डार्क मोड करें", "ડાર્ક મોડ કરો")
-              : tx("Switch to light mode", "लाइट मोड करें", "લાઇટ મોડ કરો")}
+              ? tx("Switch to dark mode", "à¤¡à¤¾à¤°à¥à¤• à¤®à¥‹à¤¡ à¤•à¤°à¥‡à¤‚", "àª¡àª¾àª°à«àª• àª®à«‹àª¡ àª•àª°à«‹")
+              : tx("Switch to light mode", "à¤²à¤¾à¤‡à¤Ÿ à¤®à¥‹à¤¡ à¤•à¤°à¥‡à¤‚", "àª²àª¾àª‡àªŸ àª®à«‹àª¡ àª•àª°à«‹")}
             title={theme === "light"
-              ? tx("Dark Mode", "डार्क मोड", "ડાર્ક મોડ")
-              : tx("Light Mode", "लाइट मोड", "લાઇટ મોડ")}
+              ? tx("Dark Mode", "à¤¡à¤¾à¤°à¥à¤• à¤®à¥‹à¤¡", "àª¡àª¾àª°à«àª• àª®à«‹àª¡")
+              : tx("Light Mode", "à¤²à¤¾à¤‡à¤Ÿ à¤®à¥‹à¤¡", "àª²àª¾àª‡àªŸ àª®à«‹àª¡")}
           >
             {theme === "light"
               ? <Moon size={19} />
@@ -1577,8 +1705,8 @@ return (
             <button
               className="icon-button language-button"
               onClick={() => setLanguageMenuOpen(prev => !prev)}
-              title={tx("Change language", "भाषा बदलें", "ભાષા બદલો")}
-              aria-label={tx("Change language", "भाषा बदलें", "ભાષા બદલો")}
+              title={tx("Change language", "à¤­à¤¾à¤·à¤¾ à¤¬à¤¦à¤²à¥‡à¤‚", "àª­àª¾àª·àª¾ àª¬àª¦àª²à«‹")}
+              aria-label={tx("Change language", "à¤­à¤¾à¤·à¤¾ à¤¬à¤¦à¤²à¥‡à¤‚", "àª­àª¾àª·àª¾ àª¬àª¦àª²à«‹")}
             >
               <Languages size={19} />
             </button>
@@ -1586,7 +1714,7 @@ return (
             {languageMenuOpen && (
               <div className="language-dropdown">
                 <strong>
-                  {tx("Choose Language", "भाषा चुनें", "ભાષા પસંદ કરો")}
+                  {tx("Choose Language", "à¤­à¤¾à¤·à¤¾ à¤šà¥à¤¨à¥‡à¤‚", "àª­àª¾àª·àª¾ àªªàª¸àª‚àª¦ àª•àª°à«‹")}
                 </strong>
 
                 <button
@@ -1607,7 +1735,7 @@ return (
                     setLanguageMenuOpen(false);
                   }}
                 >
-                  <span>हिन्दी</span>
+                  <span>à¤¹à¤¿à¤¨à¥à¤¦à¥€</span>
                   {language === "hi" && <Check size={16} />}
                 </button>
 
@@ -1618,7 +1746,7 @@ return (
                     setLanguageMenuOpen(false);
                   }}
                 >
-                  <span>ગુજરાતી</span>
+                  <span>àª—à«àªœàª°àª¾àª¤à«€</span>
                   {language === "gu" && <Check size={16} />}
                 </button>
               </div>
@@ -1656,13 +1784,13 @@ return (
       <div className="notification-panel-header">
         <div>
           <strong>
-            {tx("Notifications", "सूचनाएं", "સૂચનાઓ")}
+            {tx("Notifications", "à¤¸à¥‚à¤šà¤¨à¤¾à¤à¤‚", "àª¸à«‚àªšàª¨àª¾àª“")}
           </strong>
           <small>
             {notifications.filter(item =>
               String(item.recipientId) === String(currentUser.id) && !item.read
             ).length}{" "}
-            {tx("unread", "अपठित", "વાંચ્યા વગરની")}
+            {tx("unread", "à¤…à¤ªà¤ à¤¿à¤¤", "àªµàª¾àª‚àªšà«àª¯àª¾ àªµàª—àª°àª¨à«€")}
           </small>
         </div>
 
@@ -1672,25 +1800,25 @@ return (
           className="notification-settings-btn"
         >
           <Settings size={16} />
-          {tx("Settings", "सेटिंग्स", "સેટિંગ્સ")}
+          {tx("Settings", "à¤¸à¥‡à¤Ÿà¤¿à¤‚à¤—à¥à¤¸", "àª¸à«‡àªŸàª¿àª‚àª—à«àª¸")}
         </button>
 
         <button onClick={markAllNotificationsRead}>
-          {tx("Mark all read", "सभी पढ़े हुए करें", "બધાને વાંચેલા તરીકે ચિહ્નિત કરો")}
+          {tx("Mark all read", "à¤¸à¤­à¥€ à¤ªà¤¢à¤¼à¥‡ à¤¹à¥à¤ à¤•à¤°à¥‡à¤‚", "àª¬àª§àª¾àª¨à«‡ àªµàª¾àª‚àªšà«‡àª²àª¾ àª¤àª°à«€àª•à«‡ àªšàª¿àª¹à«àª¨àª¿àª¤ àª•àª°à«‹")}
         </button>
       </div>
 
 <div className="notification-settings">
   {showNotificationSettings && (
     <>
-      <h4>{tx("Notification Settings", "नोटिफिकेशन सेटिंग्स", "નોટિફિકેશન સેટિંગ્સ")}</h4>
+      <h4>{tx("Notification Settings", "à¤¨à¥‹à¤Ÿà¤¿à¤«à¤¿à¤•à¥‡à¤¶à¤¨ à¤¸à¥‡à¤Ÿà¤¿à¤‚à¤—à¥à¤¸", "àª¨à«‹àªŸàª¿àª«àª¿àª•à«‡àª¶àª¨ àª¸à«‡àªŸàª¿àª‚àª—à«àª¸")}</h4>
 
       {[
-        ["like", "Like Notifications", "लाइक नोटिफिकेशन", "લાઈક નોટિફિકેશન"],
-        ["comment", "Comment Notifications", "कमेंट नोटिफिकेशन", "કમેન્ટ નોટિફિકેશન"],
-        ["follow", "Follow Notifications", "फॉलो नोटिफिकेशन", "ફોલો નોટિફિકેશન"],
-        ["booking", "Booking Notifications", "बुकिंग नोटिफिकेशन", "બુકિંગ નોટિફિકેશન"],
-        ["review", "Feedback Notifications", "फीडबैक नोटिफिकेशन", "ફીડબેક નોટિફિકેશન"]
+        ["like", "Like Notifications", "à¤²à¤¾à¤‡à¤• à¤¨à¥‹à¤Ÿà¤¿à¤«à¤¿à¤•à¥‡à¤¶à¤¨", "àª²àª¾àªˆàª• àª¨à«‹àªŸàª¿àª«àª¿àª•à«‡àª¶àª¨"],
+        ["comment", "Comment Notifications", "à¤•à¤®à¥‡à¤‚à¤Ÿ à¤¨à¥‹à¤Ÿà¤¿à¤«à¤¿à¤•à¥‡à¤¶à¤¨", "àª•àª®à«‡àª¨à«àªŸ àª¨à«‹àªŸàª¿àª«àª¿àª•à«‡àª¶àª¨"],
+        ["follow", "Follow Notifications", "à¤«à¥‰à¤²à¥‹ à¤¨à¥‹à¤Ÿà¤¿à¤«à¤¿à¤•à¥‡à¤¶à¤¨", "àª«à«‹àª²à«‹ àª¨à«‹àªŸàª¿àª«àª¿àª•à«‡àª¶àª¨"],
+        ["booking", "Booking Notifications", "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤¨à¥‹à¤Ÿà¤¿à¤«à¤¿à¤•à¥‡à¤¶à¤¨", "àª¬à«àª•àª¿àª‚àª— àª¨à«‹àªŸàª¿àª«àª¿àª•à«‡àª¶àª¨"],
+        ["review", "Feedback Notifications", "à¤«à¥€à¤¡à¤¬à¥ˆà¤• à¤¨à¥‹à¤Ÿà¤¿à¤«à¤¿à¤•à¥‡à¤¶à¤¨", "àª«à«€àª¡àª¬à«‡àª• àª¨à«‹àªŸàª¿àª«àª¿àª•à«‡àª¶àª¨"]
       ].map(([type, en, hi, gu]) => (
         <label key={type} style={{display:"flex", justifyContent:"space-between", padding:"10px 14px"}}>
           <span>{tx(en, hi, gu)}</span>
@@ -1793,17 +1921,17 @@ return (
                 
 <strong>
   {item.type === "follow"
-    ? tx("New Follower", "नया फॉलोअर", "નવો ફોલોઅર")
+    ? tx("New Follower", "à¤¨à¤¯à¤¾ à¤«à¥‰à¤²à¥‹à¤…à¤°", "àª¨àªµà«‹ àª«à«‹àª²à«‹àª…àª°")
     : item.title === "New Like"
-      ? tx("New Like", "नया लाइक", "નવી લાઈક")
+      ? tx("New Like", "à¤¨à¤¯à¤¾ à¤²à¤¾à¤‡à¤•", "àª¨àªµà«€ àª²àª¾àªˆàª•")
       : item.title === "New Comment"
-        ? tx("New Comment", "नई टिप्पणी", "નવી ટિપ્પણી")
+        ? tx("New Comment", "à¤¨à¤ˆ à¤Ÿà¤¿à¤ªà¥à¤ªà¤£à¥€", "àª¨àªµà«€ àªŸàª¿àªªà«àªªàª£à«€")
         : item.title === "New Booking Request"
-          ? tx("New Booking Request", "नई बुकिंग रिक्वेस्ट", "નવી બુકિંગ વિનંતી")
+          ? tx("New Booking Request", "à¤¨à¤ˆ à¤¬à¥à¤•à¤¿à¤‚à¤— à¤°à¤¿à¤•à¥à¤µà¥‡à¤¸à¥à¤Ÿ", "àª¨àªµà«€ àª¬à«àª•àª¿àª‚àª— àªµàª¿àª¨àª‚àª¤à«€")
           : item.title === "Booking Update"
-            ? tx("Booking Update", "बुकिंग अपडेट", "બુકિંગ અપડેટ")
+            ? tx("Booking Update", "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤…à¤ªà¤¡à¥‡à¤Ÿ", "àª¬à«àª•àª¿àª‚àª— àª…àªªàª¡à«‡àªŸ")
             : item.title === "New Service Feedback"
-              ? tx("New Service Feedback", "नई सर्विस प्रतिक्रिया", "નવો સર્વિસ પ્રતિસાદ")
+              ? tx("New Service Feedback", "à¤¨à¤ˆ à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤ªà¥à¤°à¤¤à¤¿à¤•à¥à¤°à¤¿à¤¯à¤¾", "àª¨àªµà«‹ àª¸àª°à«àªµàª¿àª¸ àªªà«àª°àª¤àª¿àª¸àª¾àª¦")
               : item.title}
 </strong>
 
@@ -1825,7 +1953,7 @@ return (
     deleteNotification(item.id);
   }}
 >
-  {tx("Delete", "हटाएं", "દૂર કરો")}
+  {tx("Delete", "à¤¹à¤Ÿà¤¾à¤à¤‚", "àª¦à«‚àª° àª•àª°à«‹")}
 </button>
               {!item.read && (
                 <span className="notification-unread-dot" />
@@ -1839,13 +1967,13 @@ return (
           <div className="notification-empty">
             <Bell size={25} />
             <strong>
-              {tx("No notifications yet", "अभी कोई सूचना नहीं है", "હજુ સુધી કોઈ સૂચના નથી")}
+              {tx("No notifications yet", "à¤…à¤­à¥€ à¤•à¥‹à¤ˆ à¤¸à¥‚à¤šà¤¨à¤¾ à¤¨à¤¹à¥€à¤‚ à¤¹à¥ˆ", "àª¹àªœà« àª¸à«àª§à«€ àª•à«‹àªˆ àª¸à«‚àªšàª¨àª¾ àª¨àª¥à«€")}
             </strong>
             <small>
               {tx(
                 "New followers, likes, comments and booking updates will appear here.",
-                "नए फॉलोअर, लाइक, कमेंट और बुकिंग अपडेट यहां दिखाई देंगे।",
-                "નવા ફોલોઅર્સ, લાઈક્સ, ટિપ્પણીઓ અને બુકિંગ અપડેટ અહીં દેખાશે."
+                "à¤¨à¤ à¤«à¥‰à¤²à¥‹à¤…à¤°, à¤²à¤¾à¤‡à¤•, à¤•à¤®à¥‡à¤‚à¤Ÿ à¤”à¤° à¤¬à¥à¤•à¤¿à¤‚à¤— à¤…à¤ªà¤¡à¥‡à¤Ÿ à¤¯à¤¹à¤¾à¤‚ à¤¦à¤¿à¤–à¤¾à¤ˆ à¤¦à¥‡à¤‚à¤—à¥‡à¥¤",
+                "àª¨àªµàª¾ àª«à«‹àª²à«‹àª…àª°à«àª¸, àª²àª¾àªˆàª•à«àª¸, àªŸàª¿àªªà«àªªàª£à«€àª“ àª…àª¨à«‡ àª¬à«àª•àª¿àª‚àª— àª…àªªàª¡à«‡àªŸ àª…àª¹à«€àª‚ àª¦à«‡àª–àª¾àª¶à«‡."
               )}
             </small>
           </div>
@@ -1857,8 +1985,8 @@ return (
   <button type="button" onClick={clearAllNotifications}>
     {tx(
       "Clear all notifications",
-      "सभी सूचनाएं हटाएं",
-      "બધી સૂચનાઓ દૂર કરો"
+      "à¤¸à¤­à¥€ à¤¸à¥‚à¤šà¤¨à¤¾à¤à¤‚ à¤¹à¤Ÿà¤¾à¤à¤‚",
+      "àª¬àª§à«€ àª¸à«‚àªšàª¨àª¾àª“ àª¦à«‚àª° àª•àª°à«‹"
     )}
   </button>
 </div>
@@ -1897,8 +2025,8 @@ return (
           <button
             className="icon-button signout-button"
             onClick={logout}
-            aria-label={tx("Sign out", "लॉग आउट", "લૉગ આઉટ")}
-            title={tx("Sign out", "लॉग आउट", "લૉગ આઉટ")}
+            aria-label={tx("Sign out", "à¤²à¥‰à¤— à¤†à¤‰à¤Ÿ", "àª²à«‰àª— àª†àª‰àªŸ")}
+            title={tx("Sign out", "à¤²à¥‰à¤— à¤†à¤‰à¤Ÿ", "àª²à«‰àª— àª†àª‰àªŸ")}
           >
             <LogOut size={18} />
           </button>
@@ -1973,8 +2101,8 @@ return (
         setServices(prev => prev.filter(item => item.id !== id));
         notify(tx(
           "Listing removed.",
-          "लिस्टिंग हटा दी गई।",
-          "લિસ્ટિંગ દૂર કરવામાં આવી."
+          "à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤— à¤¹à¤Ÿà¤¾ à¤¦à¥€ à¤—à¤ˆà¥¤",
+          "àª²àª¿àª¸à«àªŸàª¿àª‚àª— àª¦à«‚àª° àª•àª°àªµàª¾àª®àª¾àª‚ àª†àªµà«€."
         ));
       }}
     />
@@ -2054,8 +2182,8 @@ return (
         );
         notify(tx(
           "User role updated.",
-          "यूज़र की भूमिका अपडेट हो गई।",
-          "યુઝરની ભૂમિકા અપડેટ થઈ ગઈ."
+          "à¤¯à¥‚à¤œà¤¼à¤° à¤•à¥€ à¤­à¥‚à¤®à¤¿à¤•à¤¾ à¤…à¤ªà¤¡à¥‡à¤Ÿ à¤¹à¥‹ à¤—à¤ˆà¥¤",
+          "àª¯à«àªàª°àª¨à«€ àª­à«‚àª®àª¿àª•àª¾ àª…àªªàª¡à«‡àªŸ àª¥àªˆ àª—àªˆ."
         ));
       }}
          onBlock={(id, blocked) => {
@@ -2089,7 +2217,7 @@ return (
           )
         );
         notify(
-          `${tx("Listing", "लिस्टिंग", "લિસ્ટિંગ")} ${status}.`
+          `${tx("Listing", "à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤—", "àª²àª¿àª¸à«àªŸàª¿àª‚àª—")} ${status}.`
         );
       }}
       onReport={(id, reported) => {
@@ -2116,8 +2244,8 @@ return (
 
       notify(tx(
         "Post removed successfully.",
-        "पोस्ट हटा दी गई।",
-        "પોસ્ટ દૂર કરવામાં આવી."
+        "à¤ªà¥‹à¤¸à¥à¤Ÿ à¤¹à¤Ÿà¤¾ à¤¦à¥€ à¤—à¤ˆà¥¤",
+        "àªªà«‹àª¸à«àªŸ àª¦à«‚àª° àª•àª°àªµàª¾àª®àª¾àª‚ àª†àªµà«€."
       ));
     }}
     onRestore={id => {
@@ -2131,8 +2259,8 @@ return (
 
       notify(tx(
         "Post restored successfully.",
-        "पोस्ट वापस आ गई।",
-        "પોસ્ટ પાછી આવી ગઈ."
+        "à¤ªà¥‹à¤¸à¥à¤Ÿ à¤µà¤¾à¤ªà¤¸ à¤† à¤—à¤ˆà¥¤",
+        "àªªà«‹àª¸à«àªŸ àªªàª¾àª›à«€ àª†àªµà«€ àª—àªˆ."
       ));
     }}
   />
@@ -2163,14 +2291,14 @@ return (
   {({
     "Overview": t("overview"),
     "Community": t("community"),
-    "Search": tx("Search", "खोजें", "શોધો"),
-    "Messages": tx("Messages", "संदेश", "સંદેશા"),
+    "Search": tx("Search", "à¤–à¥‹à¤œà¥‡à¤‚", "àª¶à«‹àª§à«‹"),
+    "Messages": tx("Messages", "à¤¸à¤‚à¤¦à¥‡à¤¶", "àª¸àª‚àª¦à«‡àª¶àª¾"),
     "Discover work & services": t("discover"),
     "My bookings": t("bookings"),
     "Profile": t("profile"),
     "My work listings": t("myWork"),
     "User management": t("users"),
-    "Analytics": tx("Analytics", "एनालिटिक्स", "એનાલિટિક્સ"),
+    "Analytics": tx("Analytics", "à¤à¤¨à¤¾à¤²à¤¿à¤Ÿà¤¿à¤•à¥à¤¸", "àªàª¨àª¾àª²àª¿àªŸàª¿àª•à«àª¸"),
     "Work moderation": t("moderation"),
     "Bookings": t("bookings")
   })[label] || label}
@@ -2195,12 +2323,12 @@ return (
 {/* Edit Post Modal */}
 {editingPost && (
   <Modal
-    title={tx("Edit your post", "अपनी पोस्ट एडिट करें", "તમારી પોસ્ટ એડિટ કરો")}
+    title={tx("Edit your post", "à¤…à¤ªà¤¨à¥€ à¤ªà¥‹à¤¸à¥à¤Ÿ à¤à¤¡à¤¿à¤Ÿ à¤•à¤°à¥‡à¤‚", "àª¤àª®àª¾àª°à«€ àªªà«‹àª¸à«àªŸ àªàª¡àª¿àªŸ àª•àª°à«‹")}
     onClose={() => { setEditingPost(null); setEditPostImages([]); setEditPostImagePositions([]); }}
   >
     <form onSubmit={saveEditedPost} className="modal-form">
       <label>
-        {tx("Edit your text", "अपना टेक्स्ट एडिट करें", "તમારું લખાણ એડિટ કરો")}
+        {tx("Edit your text", "à¤…à¤ªà¤¨à¤¾ à¤Ÿà¥‡à¤•à¥à¤¸à¥à¤Ÿ à¤à¤¡à¤¿à¤Ÿ à¤•à¤°à¥‡à¤‚", "àª¤àª®àª¾àª°à«àª‚ àª²àª–àª¾àª£ àªàª¡àª¿àªŸ àª•àª°à«‹")}
 
         <textarea
           rows="4"
@@ -2208,8 +2336,8 @@ return (
           onChange={event => setEditPostText(event.target.value)}
           placeholder={tx(
             "Write something...",
-            "कुछ लिखें...",
-            "કંઈક લખો..."
+            "à¤•à¥à¤› à¤²à¤¿à¤–à¥‡à¤‚...",
+            "àª•àª‚àªˆàª• àª²àª–à«‹..."
           )}
         />
       </label>
@@ -2217,7 +2345,7 @@ return (
       <label className="upload-label">
         <span>
           <Plus size={17} />
-          {tx("Add / change photos", "फोटो जोड़ें / बदलें", "ફોટા ઉમેરો / બદલો")}
+          {tx("Add / change photos", "à¤«à¥‹à¤Ÿà¥‹ à¤œà¥‹à¤¡à¤¼à¥‡à¤‚ / à¤¬à¤¦à¤²à¥‡à¤‚", "àª«à«‹àªŸàª¾ àª‰àª®à«‡àª°à«‹ / àª¬àª¦àª²à«‹")}
         </span>
         <input
           type="file"
@@ -2233,7 +2361,7 @@ return (
           <p className="post-image-drag-instruction">Select any photo and drag it to adjust its position. Each photo is adjusted separately.</p>
           {editPostImages.map((src, index) => (
             <div className="post-image-edit-card" key={`edit-${index}-${src.slice(0, 24)}`} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); reorderPostPhoto("edit", index); }}>
-              <span className="post-photo-reorder-handle" draggable="true" onDragStart={event => startPhotoOrderDrag(event, "edit", index)} onDragEnd={() => { photoOrderDragRef.current = null; }} title="Drag to change photo order">⠿ Drag to reorder</span>
+              <span className="post-photo-reorder-handle" draggable="true" onDragStart={event => startPhotoOrderDrag(event, "edit", index)} onDragEnd={() => { photoOrderDragRef.current = null; }} title="Drag to change photo order">â ¿ Drag to reorder</span>
             <div
                 className="post-multi-image-item post-image-draggable"
                 onPointerDown={event => startImagePositionDrag(event, "edit", index)}
@@ -2257,7 +2385,7 @@ return (
 
       <button className="primary-button" type="submit">
         <Check size={17} />
-        {tx("Save Changes", "बदलाव सेव करें", "ફેરફારો સેવ કરો")}
+        {tx("Save Changes", "à¤¬à¤¦à¤²à¤¾à¤µ à¤¸à¥‡à¤µ à¤•à¤°à¥‡à¤‚", "àª«à«‡àª°àª«àª¾àª°à«‹ àª¸à«‡àªµ àª•àª°à«‹")}
       </button>
     </form>
   </Modal>
@@ -2266,7 +2394,7 @@ return (
 {/* Create Post Modal */}
 {showPost && (
   <Modal
-    title={tx("Create a post", "पोस्ट बनाएं", "પોસ્ટ બનાવો")}
+    title={tx("Create a post", "à¤ªà¥‹à¤¸à¥à¤Ÿ à¤¬à¤¨à¤¾à¤à¤‚", "àªªà«‹àª¸à«àªŸ àª¬àª¨àª¾àªµà«‹")}
     onClose={() => {
       setShowPost(false);
       setPostImages([]);
@@ -2277,8 +2405,8 @@ return (
       <label>
         {tx(
           "What's on your mind?",
-          "आपके मन में क्या है?",
-          "તમારા મનમાં શું છે?"
+          "à¤†à¤ªà¤•à¥‡ à¤®à¤¨ à¤®à¥‡à¤‚ à¤•à¥à¤¯à¤¾ à¤¹à¥ˆ?",
+          "àª¤àª®àª¾àª°àª¾ àª®àª¨àª®àª¾àª‚ àª¶à«àª‚ àª›à«‡?"
         )}
 
         <textarea
@@ -2287,8 +2415,8 @@ return (
           onChange={e => setPostText(e.target.value)}
           placeholder={tx(
             "Share a moment, idea, update or opportunity...",
-            "अपना अनुभव, विचार, अपडेट या अवसर साझा करें...",
-            "તમારો અનુભવ, વિચાર, અપડેટ અથવા તક શેર કરો..."
+            "à¤…à¤ªà¤¨à¤¾ à¤…à¤¨à¥à¤­à¤µ, à¤µà¤¿à¤šà¤¾à¤°, à¤…à¤ªà¤¡à¥‡à¤Ÿ à¤¯à¤¾ à¤…à¤µà¤¸à¤° à¤¸à¤¾à¤à¤¾ à¤•à¤°à¥‡à¤‚...",
+            "àª¤àª®àª¾àª°à«‹ àª…àª¨à«àª­àªµ, àªµàª¿àªšàª¾àª°, àª…àªªàª¡à«‡àªŸ àª…àª¥àªµàª¾ àª¤àª• àª¶à«‡àª° àª•àª°à«‹..."
           )}
         />
       </label>
@@ -2296,7 +2424,7 @@ return (
       <label className="upload-label">
         <span>
           <Plus size={17} />
-          {tx("Add photos", "फोटो जोड़ें", "ફોટો ઉમેરો")}
+          {tx("Add photos", "à¤«à¥‹à¤Ÿà¥‹ à¤œà¥‹à¤¡à¤¼à¥‡à¤‚", "àª«à«‹àªŸà«‹ àª‰àª®à«‡àª°à«‹")}
         </span>
 
         <input
@@ -2313,7 +2441,7 @@ return (
           <p className="post-image-drag-instruction">Select any photo and drag it to adjust its position. Each photo is adjusted separately.</p>
           {postImages.map((src, index) => (
             <div className="post-image-edit-card" key={`${index}-${src.slice(0, 24)}`} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); reorderPostPhoto("create", index); }}>
-              <span className="post-photo-reorder-handle" draggable="true" onDragStart={event => startPhotoOrderDrag(event, "create", index)} onDragEnd={() => { photoOrderDragRef.current = null; }} title="Drag to change photo order">⠿ Drag to reorder</span>
+              <span className="post-photo-reorder-handle" draggable="true" onDragStart={event => startPhotoOrderDrag(event, "create", index)} onDragEnd={() => { photoOrderDragRef.current = null; }} title="Drag to change photo order">â ¿ Drag to reorder</span>
               <div
                 className="post-multi-image-item post-image-draggable"
                 onPointerDown={event => startImagePositionDrag(event, "create", index)}
@@ -2338,14 +2466,14 @@ return (
       <p className="form-hint">
         {tx(
           "Add up to 20 photos. Each photo can be up to 3 MB. Text-only posts are also supported.",
-          "अधिकतम 20 फोटो जोड़ें। हर फोटो 3 MB तक हो सकती है। बिना फोटो के भी पोस्ट कर सकते हैं।",
-          "વધુમાં વધુ 20 ફોટા ઉમેરો. દરેક ફોટો 3 MB સુધીનો હોઈ શકે છે. ફોટા વગર પણ પોસ્ટ કરી શકો છો."
+          "à¤…à¤§à¤¿à¤•à¤¤à¤® 20 à¤«à¥‹à¤Ÿà¥‹ à¤œà¥‹à¤¡à¤¼à¥‡à¤‚à¥¤ à¤¹à¤° à¤«à¥‹à¤Ÿà¥‹ 3 MB à¤¤à¤• à¤¹à¥‹ à¤¸à¤•à¤¤à¥€ à¤¹à¥ˆà¥¤ à¤¬à¤¿à¤¨à¤¾ à¤«à¥‹à¤Ÿà¥‹ à¤•à¥‡ à¤­à¥€ à¤ªà¥‹à¤¸à¥à¤Ÿ à¤•à¤° à¤¸à¤•à¤¤à¥‡ à¤¹à¥ˆà¤‚à¥¤",
+          "àªµàª§à«àª®àª¾àª‚ àªµàª§à« 20 àª«à«‹àªŸàª¾ àª‰àª®à«‡àª°à«‹. àª¦àª°à«‡àª• àª«à«‹àªŸà«‹ 3 MB àª¸à«àª§à«€àª¨à«‹ àª¹à«‹àªˆ àª¶àª•à«‡ àª›à«‡. àª«à«‹àªŸàª¾ àªµàª—àª° àªªàª£ àªªà«‹àª¸à«àªŸ àª•àª°à«€ àª¶àª•à«‹ àª›à«‹."
         )}
       </p>
 
       <button className="primary-button" type="submit">
         <Send size={17} />
-        {tx("Publish post", "पोस्ट प्रकाशित करें", "પોસ્ટ પ્રકાશિત કરો")}
+        {tx("Publish post", "à¤ªà¥‹à¤¸à¥à¤Ÿ à¤ªà¥à¤°à¤•à¤¾à¤¶à¤¿à¤¤ à¤•à¤°à¥‡à¤‚", "àªªà«‹àª¸à«àªŸ àªªà«àª°àª•àª¾àª¶àª¿àª¤ àª•àª°à«‹")}
       </button>
     </form>
   </Modal>
@@ -2355,13 +2483,13 @@ return (
 {showService && (
   <Modal
     title={editingServiceId
-      ? tx("Edit service listing", "सर्विस लिस्टिंग अपडेट करें", "સર્વિસ લિસ્ટિંગ અપડેટ કરો")
-      : tx("Create a service listing", "नई सर्विस लिस्टिंग बनाएं", "નવી સર્વિસ લિસ્ટિંગ બનાવો")}
+      ? tx("Edit service listing", "à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤— à¤…à¤ªà¤¡à¥‡à¤Ÿ à¤•à¤°à¥‡à¤‚", "àª¸àª°à«àªµàª¿àª¸ àª²àª¿àª¸à«àªŸàª¿àª‚àª— àª…àªªàª¡à«‡àªŸ àª•àª°à«‹")
+      : tx("Create a service listing", "à¤¨à¤ˆ à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤— à¤¬à¤¨à¤¾à¤à¤‚", "àª¨àªµà«€ àª¸àª°à«àªµàª¿àª¸ àª²àª¿àª¸à«àªŸàª¿àª‚àª— àª¬àª¨àª¾àªµà«‹")}
     onClose={() => { setShowService(false); setEditingServiceId(null); }}
   >
     <form onSubmit={publishService} className="modal-form">
       <label>
-        {tx("Service name", "सर्विस का नाम", "સર્વિસનું નામ")}
+        {tx("Service name", "à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤•à¤¾ à¤¨à¤¾à¤®", "àª¸àª°à«àªµàª¿àª¸àª¨à«àª‚ àª¨àª¾àª®")}
 
         <input
           value={serviceForm.title}
@@ -2370,8 +2498,8 @@ return (
           }
           placeholder={tx(
             "e.g. Home electrical repair",
-            "जैसे: घर की इलेक्ट्रिकल रिपेयर",
-            "દા.ત. ઘરની ઇલેક્ટ્રિકલ રિપેર"
+            "à¤œà¥ˆà¤¸à¥‡: à¤˜à¤° à¤•à¥€ à¤‡à¤²à¥‡à¤•à¥à¤Ÿà¥à¤°à¤¿à¤•à¤² à¤°à¤¿à¤ªà¥‡à¤¯à¤°",
+            "àª¦àª¾.àª¤. àª˜àª°àª¨à«€ àª‡àª²à«‡àª•à«àªŸà«àª°àª¿àª•àª² àª°àª¿àªªà«‡àª°"
           )}
           required
         />
@@ -2379,34 +2507,32 @@ return (
 
       <div className="form-row">
         <label>
-          {tx("Category", "कैटेगरी", "કેટેગરી")}
+          {tx("Category", "à¤•à¥ˆà¤Ÿà¥‡à¤—à¤°à¥€", "àª•à«‡àªŸà«‡àª—àª°à«€")}
 
-          <select
-            value={serviceForm.category}
-            onChange={e =>
-              setServiceForm({ ...serviceForm, category: e.target.value })
-            }
-          >
-            <option value="Home services">
-              {tx("Home services", "होम सर्विस", "હોમ સર્વિસ")}
-            </option>
+          
+<select
+  value={serviceForm.category}
+  onChange={e =>
+    setServiceForm({ ...serviceForm, category: e.target.value })
+  }
+  required
+>
+  <option value="1">{tx("Home Cleaning", "होम क्लीनिंग", "હોમ ક્લીનિંગ")}</option>
+  <option value="2">{tx("Plumbing", "प्लंबिंग", "પ્લમ્બિંગ")}</option>
+  <option value="3">{tx("Electrical Services", "इलेक्ट्रिकल सर्विस", "ઇલેક્ટ્રિકલ સર્વિસ")}</option>
+  <option value="4">{tx("Painting", "पेंटिंग", "પેઇન્ટિંગ")}</option>
+  <option value="5">{tx("Carpentry", "बढ़ईगीरी", "સુથારીકામ")}</option>
+  <option value="6">{tx("Appliance Repair", "उपकरण मरम्मत", "ઉપકરણ રિપેર")}</option>
+  <option value="7">{tx("Beauty & Personal Care", "ब्यूटी और पर्सनल केयर", "બ્યુટી અને પર્સનલ કેર")}</option>
+  <option value="8">{tx("Digital Services", "डिजिटल सर्विस", "ડિજિટલ સર્વિસ")}</option>
+  <option value="9">{tx("Gardening", "बागवानी", "બાગકામ")}</option>
+  <option value="10">{tx("Moving & Shifting", "मूविंग और शिफ्टिंग", "મૂવિંગ અને શિફ્ટિંગ")}</option>
+</select>
 
-            <option value="Digital services">
-              {tx("Digital services", "डिजिटल सर्विस", "ડિજિટલ સર્વિસ")}
-            </option>
-
-            <option value="Creative services">
-              {tx("Creative services", "क्रिएटिव सर्विस", "ક્રિએટિવ સર્વિસ")}
-            </option>
-
-            <option value="Professional services">
-              {tx("Professional services", "प्रोफेशनल सर्विस", "પ્રોફેશનલ સર્વિસ")}
-            </option>
-          </select>
         </label>
 
         <label>
-          {tx("Starting price", "शुरुआती कीमत", "શરૂઆતની કિંમત")} (₹)
+          {tx("Starting price", "à¤¶à¥à¤°à¥à¤†à¤¤à¥€ à¤•à¥€à¤®à¤¤", "àª¶àª°à«‚àª†àª¤àª¨à«€ àª•àª¿àª‚àª®àª¤")} (â‚¹)
 
           <input
             type="number"
@@ -2421,7 +2547,7 @@ return (
       </div>
 
       <label>
-        {tx("City", "शहर", "શહેર")}
+        {tx("City", "à¤¶à¤¹à¤°", "àª¶àª¹à«‡àª°")}
 
         <input
           value={serviceForm.city}
@@ -2430,15 +2556,15 @@ return (
           }
           placeholder={tx(
             "Your city",
-            "आपका शहर",
-            "તમારું શહેર"
+            "à¤†à¤ªà¤•à¤¾ à¤¶à¤¹à¤°",
+            "àª¤àª®àª¾àª°à«àª‚ àª¶àª¹à«‡àª°"
           )}
           required
         />
       </label>
 
       <label>
-        {tx("Service photos", "सर्विस की तस्वीरें", "સર્વિસના ફોટા")}
+        {tx("Service photos", "à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤•à¥€ à¤¤à¤¸à¥à¤µà¥€à¤°à¥‡à¤‚", "àª¸àª°à«àªµàª¿àª¸àª¨àª¾ àª«à«‹àªŸàª¾")}
         <input
           type="file"
           accept="image/*"
@@ -2446,7 +2572,7 @@ return (
           onChange={handleServiceImages}
         />
         <small style={{ display: "block", marginTop: 6, color: "var(--muted, #71817c)" }}>
-          {tx("Add up to 5 photos. Drag each photo to adjust its position, or use its handle to reorder.", "अधिकतम 5 फोटो जोड़ें। हर फोटो को drag करके position सेट करें या handle से उसका क्रम बदलें।", "વધુમાં વધુ 5 ફોટા ઉમેરો. દરેક ફોટો drag કરીને position ગોઠવો અથવા handleથી ક્રમ બદલો.")}
+          {tx("Add up to 5 photos. Drag each photo to adjust its position, or use its handle to reorder.", "à¤…à¤§à¤¿à¤•à¤¤à¤® 5 à¤«à¥‹à¤Ÿà¥‹ à¤œà¥‹à¤¡à¤¼à¥‡à¤‚à¥¤ à¤¹à¤° à¤«à¥‹à¤Ÿà¥‹ à¤•à¥‹ drag à¤•à¤°à¤•à¥‡ position à¤¸à¥‡à¤Ÿ à¤•à¤°à¥‡à¤‚ à¤¯à¤¾ handle à¤¸à¥‡ à¤‰à¤¸à¤•à¤¾ à¤•à¥à¤°à¤® à¤¬à¤¦à¤²à¥‡à¤‚à¥¤", "àªµàª§à«àª®àª¾àª‚ àªµàª§à« 5 àª«à«‹àªŸàª¾ àª‰àª®à«‡àª°à«‹. àª¦àª°à«‡àª• àª«à«‹àªŸà«‹ drag àª•àª°à«€àª¨à«‡ position àª—à«‹àª àªµà«‹ àª…àª¥àªµàª¾ handleàª¥à«€ àª•à«àª°àª® àª¬àª¦àª²à«‹.")}
         </small>
       </label>
 
@@ -2454,9 +2580,9 @@ return (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(92px, 1fr))", gap: 10 }}>
           {(serviceForm.images || []).map((image, index) => (
             <div key={`${index}-${image.slice(0, 24)}`} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); reorderServicePhoto(index); }} style={{ position: "relative", minWidth: 0, padding: 5, border: "1px solid var(--border, #dce7e2)", borderRadius: 11, background: "var(--surface, #fff)" }}>
-              <button type="button" draggable="true" onDragStart={event => startServicePhotoOrderDrag(event, index)} onDragEnd={() => { servicePhotoOrderDragRef.current = null; }} title="Drag to reorder photos" style={{ width: "100%", marginBottom: 5, padding: "5px 4px", border: "1px dashed var(--green, #087f68)", borderRadius: 7, background: "var(--green-soft, #e9f5f0)", color: "var(--green, #087f68)", cursor: "grab", fontSize: 11, fontWeight: 700 }}>⠿ Drag to reorder · {index + 1}</button>
+              <button type="button" draggable="true" onDragStart={event => startServicePhotoOrderDrag(event, index)} onDragEnd={() => { servicePhotoOrderDragRef.current = null; }} title="Drag to reorder photos" style={{ width: "100%", marginBottom: 5, padding: "5px 4px", border: "1px dashed var(--green, #087f68)", borderRadius: 7, background: "var(--green-soft, #e9f5f0)", color: "var(--green, #087f68)", cursor: "grab", fontSize: 11, fontWeight: 700 }}>â ¿ Drag to reorder Â· {index + 1}</button>
               <img src={image} alt={`Service preview ${index + 1}`} draggable="false" style={{ width: "100%", height: 88, objectFit: "cover", borderRadius: 8, border: "1px solid var(--border, #dce7e2)" }} />
-              <button type="button" onClick={() => removeServiceImage(index)} aria-label="Remove service photo" style={{ position: "absolute", top: 42, right: 9, width: 25, height: 25, border: 0, borderRadius: "50%", background: "#fff", color: "#b42318", cursor: "pointer", fontWeight: 700 }}>×</button>
+              <button type="button" onClick={() => removeServiceImage(index)} aria-label="Remove service photo" style={{ position: "absolute", top: 42, right: 9, width: 25, height: 25, border: 0, borderRadius: "50%", background: "#fff", color: "#b42318", cursor: "pointer", fontWeight: 700 }}>Ã—</button>
               <button type="button" onClick={() => openServiceImageCrop(index)} style={{ width: "100%", marginTop: 6, padding: "6px 8px", border: "1px solid var(--green, #087f68)", borderRadius: 7, background: "var(--green-soft, #e9f5f0)", color: "var(--green, #087f68)", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>Select / Crop</button>
             </div>
           ))}
@@ -2464,7 +2590,7 @@ return (
       )}
 
       <label>
-        {tx("Description", "विवरण", "વર્ણન")}
+        {tx("Description", "à¤µà¤¿à¤µà¤°à¤£", "àªµàª°à«àª£àª¨")}
 
         <textarea
           rows="3"
@@ -2474,8 +2600,8 @@ return (
           }
           placeholder={tx(
             "Describe what is included...",
-            "सर्विस में क्या शामिल है, बताएं...",
-            "સર્વિસમાં શું સામેલ છે તે જણાવો..."
+            "à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤®à¥‡à¤‚ à¤•à¥à¤¯à¤¾ à¤¶à¤¾à¤®à¤¿à¤² à¤¹à¥ˆ, à¤¬à¤¤à¤¾à¤à¤‚...",
+            "àª¸àª°à«àªµàª¿àª¸àª®àª¾àª‚ àª¶à«àª‚ àª¸àª¾àª®à«‡àª² àª›à«‡ àª¤à«‡ àªœàª£àª¾àªµà«‹..."
           )}
         />
       </label>
@@ -2483,8 +2609,8 @@ return (
       <button className="primary-button" type="submit">
         <Plus size={17} />
         {editingServiceId
-          ? tx("Save changes", "बदलाव सेव करें", "ફેરફારો સેવ કરો")
-          : tx("Publish service", "सर्विस प्रकाशित करें", "સર્વિસ પ્રકાશિત કરો")}
+          ? tx("Save changes", "à¤¬à¤¦à¤²à¤¾à¤µ à¤¸à¥‡à¤µ à¤•à¤°à¥‡à¤‚", "àª«à«‡àª°àª«àª¾àª°à«‹ àª¸à«‡àªµ àª•àª°à«‹")
+          : tx("Publish service", "à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤ªà¥à¤°à¤•à¤¾à¤¶à¤¿à¤¤ à¤•à¤°à¥‡à¤‚", "àª¸àª°à«àªµàª¿àª¸ àªªà«àª°àª•àª¾àª¶àª¿àª¤ àª•àª°à«‹")}
       </button>
     </form>
   </Modal>
@@ -2493,12 +2619,12 @@ return (
 {/* Service Image Preview and Crop Modal */}
 {serviceCropIndex !== null && serviceForm.images?.[serviceCropIndex] && (
   <Modal
-    title={tx("Preview and crop photo", "फोटो प्रीव्यू और क्रॉप करें", "ફોટો પ્રિવ્યૂ અને ક્રોપ કરો")}
+    title={tx("Preview and crop photo", "à¤«à¥‹à¤Ÿà¥‹ à¤ªà¥à¤°à¥€à¤µà¥à¤¯à¥‚ à¤”à¤° à¤•à¥à¤°à¥‰à¤ª à¤•à¤°à¥‡à¤‚", "àª«à«‹àªŸà«‹ àªªà«àª°àª¿àªµà«àª¯à«‚ àª…àª¨à«‡ àª•à«àª°à«‹àªª àª•àª°à«‹")}
     onClose={() => setServiceCropIndex(null)}
   >
     <div className="modal-form" style={{ gap: 14 }}>
       <p style={{ margin: 0, color: "var(--muted, #71817c)", fontSize: 13 }}>
-        {tx("Adjust zoom and position, then apply the square crop.", "Zoom और position सेट करें, फिर square crop लागू करें।", "Zoom અને position ગોઠવો, પછી square crop લાગુ કરો.")}
+        {tx("Adjust zoom and position, then apply the square crop.", "Zoom à¤”à¤° position à¤¸à¥‡à¤Ÿ à¤•à¤°à¥‡à¤‚, à¤«à¤¿à¤° square crop à¤²à¤¾à¤—à¥‚ à¤•à¤°à¥‡à¤‚à¥¤", "Zoom àª…àª¨à«‡ position àª—à«‹àª àªµà«‹, àªªàª›à«€ square crop àª²àª¾àª—à« àª•àª°à«‹.")}
       </p>
       <div
         onPointerDown={event => {
@@ -2514,7 +2640,7 @@ return (
         onPointerUp={() => { serviceCropDragRef.current = null; }}
         onPointerCancel={() => { serviceCropDragRef.current = null; }}
         style={{ width: "100%", maxWidth: 360, aspectRatio: "1 / 1", margin: "0 auto", overflow: "hidden", borderRadius: 14, background: "#101817", border: "1px solid var(--border, #dce7e2)", cursor: "grab", touchAction: "none", userSelect: "none" }}
-        title={tx("Drag the photo to move it", "फोटो को खींचकर position बदलें", "ફોટો ખેંચીને તેની સ્થિતિ બદલો")}
+        title={tx("Drag the photo to move it", "à¤«à¥‹à¤Ÿà¥‹ à¤•à¥‹ à¤–à¥€à¤‚à¤šà¤•à¤° position à¤¬à¤¦à¤²à¥‡à¤‚", "àª«à«‹àªŸà«‹ àª–à«‡àª‚àªšà«€àª¨à«‡ àª¤à«‡àª¨à«€ àª¸à«àª¥àª¿àª¤àª¿ àª¬àª¦àª²à«‹")}
       >
         <img
           src={serviceForm.images[serviceCropIndex]}
@@ -2523,27 +2649,27 @@ return (
           style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: `${50 + serviceCropX / 2}% ${50 + serviceCropY / 2}%`, transform: `scale(${serviceCropZoom})`, display: "block", pointerEvents: "none" }}
         />
       </div>
-      <p style={{ margin: "-6px 0 0", textAlign: "center", color: "var(--muted, #71817c)", fontSize: 12 }}>{tx("Click and hold the photo, then drag left, right, up or down.", "फोटो पर mouse दबाकर रखें और left, right, up या down drag करें।", "ફોટો પર mouse દબાવી રાખો અને left, right, up અથવા down drag કરો.")}</p>
+      <p style={{ margin: "-6px 0 0", textAlign: "center", color: "var(--muted, #71817c)", fontSize: 12 }}>{tx("Click and hold the photo, then drag left, right, up or down.", "à¤«à¥‹à¤Ÿà¥‹ à¤ªà¤° mouse à¤¦à¤¬à¤¾à¤•à¤° à¤°à¤–à¥‡à¤‚ à¤”à¤° left, right, up à¤¯à¤¾ down drag à¤•à¤°à¥‡à¤‚à¥¤", "àª«à«‹àªŸà«‹ àªªàª° mouse àª¦àª¬àª¾àªµà«€ àª°àª¾àª–à«‹ àª…àª¨à«‡ left, right, up àª…àª¥àªµàª¾ down drag àª•àª°à«‹.")}</p>
       <label>
         <span style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
-          <span>{tx("Zoom", "ज़ूम", "ઝૂમ")}</span><strong>{serviceCropZoom.toFixed(1)}×</strong>
+          <span>{tx("Zoom", "à¤œà¤¼à¥‚à¤®", "àªà«‚àª®")}</span><strong>{serviceCropZoom.toFixed(1)}Ã—</strong>
         </span>
         <input type="range" min="1" max="3" step="0.1" value={serviceCropZoom} onChange={e => setServiceCropZoom(Number(e.target.value))} />
       </label>
       <label>
-        {tx("Horizontal position", "आड़ी position", "આડી સ્થિતિ")}
+        {tx("Horizontal position", "à¤†à¤¡à¤¼à¥€ position", "àª†àª¡à«€ àª¸à«àª¥àª¿àª¤àª¿")}
         <input type="range" min="-100" max="100" step="1" value={serviceCropX} onChange={e => setServiceCropX(Number(e.target.value))} />
       </label>
       <label>
-        {tx("Vertical position", "खड़ी position", "ઊભી સ્થિતિ")}
+        {tx("Vertical position", "à¤–à¤¡à¤¼à¥€ position", "àªŠàª­à«€ àª¸à«àª¥àª¿àª¤àª¿")}
         <input type="range" min="-100" max="100" step="1" value={serviceCropY} onChange={e => setServiceCropY(Number(e.target.value))} />
       </label>
       <div style={{ display: "flex", gap: 10 }}>
         <button type="button" className="secondary-button" style={{ flex: 1 }} onClick={() => { setServiceCropZoom(1); setServiceCropX(0); setServiceCropY(0); }}>
-          {tx("Reset", "रीसेट", "રીસેટ")}
+          {tx("Reset", "à¤°à¥€à¤¸à¥‡à¤Ÿ", "àª°à«€àª¸à«‡àªŸ")}
         </button>
         <button type="button" className="primary-button" style={{ flex: 1 }} onClick={applyServiceImageCrop}>
-          {tx("Apply crop", "क्रॉप लागू करें", "ક્રોપ લાગુ કરો")}
+          {tx("Apply crop", "à¤•à¥à¤°à¥‰à¤ª à¤²à¤¾à¤—à¥‚ à¤•à¤°à¥‡à¤‚", "àª•à«àª°à«‹àªª àª²àª¾àª—à« àª•àª°à«‹")}
         </button>
       </div>
     </div>
@@ -2555,8 +2681,8 @@ return (
   <Modal
     title={tx(
       "Request this service",
-      "इस सर्विस के लिए अनुरोध करें",
-      "આ સર્વિસ માટે વિનંતી કરો"
+      "à¤‡à¤¸ à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤•à¥‡ à¤²à¤¿à¤ à¤…à¤¨à¥à¤°à¥‹à¤§ à¤•à¤°à¥‡à¤‚",
+      "àª† àª¸àª°à«àªµàª¿àª¸ àª®àª¾àªŸà«‡ àªµàª¿àª¨àª‚àª¤à«€ àª•àª°à«‹"
     )}
     onClose={() => setBookingService(null)}
   >
@@ -2568,8 +2694,8 @@ return (
       <h3>{bookingService.title}</h3>
 
       <p>
-        {tx("Provider:", "सर्विस प्रोवाइडर:", "સર્વિસ પ્રોવાઇડર:")}{" "}
-        {bookingService.provider} · {bookingService.city}
+        {tx("Provider:", "à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤ªà¥à¤°à¥‹à¤µà¤¾à¤‡à¤¡à¤°:", "àª¸àª°à«àªµàª¿àª¸ àªªà«àª°à«‹àªµàª¾àª‡àª¡àª°:")}{" "}
+        {bookingService.provider} Â· {bookingService.city}
       </p>
 
       <strong>
@@ -2579,32 +2705,32 @@ return (
 
     <form onSubmit={confirmBooking} className="modal-form">
       <div className="form-field">
-        <label>{tx("Your home address *", "आपके घर का पता *", "તમારું ઘરનું સરનામું *")}</label>
+        <label>{tx("Your home address *", "à¤†à¤ªà¤•à¥‡ à¤˜à¤° à¤•à¤¾ à¤ªà¤¤à¤¾ *", "àª¤àª®àª¾àª°à«àª‚ àª˜àª°àª¨à«àª‚ àª¸àª°àª¨àª¾àª®à«àª‚ *")}</label>
         <textarea
           required
           rows={3}
           value={bookingAddressForm.address}
           onChange={event => setBookingAddressForm(prev => ({ ...prev, address: event.target.value }))}
-          placeholder={tx("House / Flat no., street, area, city, state, PIN code", "मकान / फ्लैट नंबर, सड़क, एरिया, शहर, राज्य, पिन कोड", "મકાન / ફ્લેટ નંબર, રસ્તો, વિસ્તાર, શહેર, રાજ્ય, પિન કોડ")}
+          placeholder={tx("House / Flat no., street, area, city, state, PIN code", "à¤®à¤•à¤¾à¤¨ / à¤«à¥à¤²à¥ˆà¤Ÿ à¤¨à¤‚à¤¬à¤°, à¤¸à¤¡à¤¼à¤•, à¤à¤°à¤¿à¤¯à¤¾, à¤¶à¤¹à¤°, à¤°à¤¾à¤œà¥à¤¯, à¤ªà¤¿à¤¨ à¤•à¥‹à¤¡", "àª®àª•àª¾àª¨ / àª«à«àª²à«‡àªŸ àª¨àª‚àª¬àª°, àª°àª¸à«àª¤à«‹, àªµàª¿àª¸à«àª¤àª¾àª°, àª¶àª¹à«‡àª°, àª°àª¾àªœà«àª¯, àªªàª¿àª¨ àª•à«‹àª¡")}
         />
       </div>
       <div className="form-field">
-        <label>{tx("Landmark (optional)", "लैंडमार्क (वैकल्पिक)", "લેન્ડમાર્ક (વૈકલ્પિક)")}</label>
-        <input value={bookingAddressForm.landmark} onChange={event => setBookingAddressForm(prev => ({ ...prev, landmark: event.target.value }))} placeholder={tx("Nearby school, shop or building", "पास का स्कूल, दुकान या बिल्डिंग", "નજીકની શાળા, દુકાન અથવા બિલ્ડિંગ")} />
+        <label>{tx("Landmark (optional)", "à¤²à¥ˆà¤‚à¤¡à¤®à¤¾à¤°à¥à¤• (à¤µà¥ˆà¤•à¤²à¥à¤ªà¤¿à¤•)", "àª²à«‡àª¨à«àª¡àª®àª¾àª°à«àª• (àªµà«ˆàª•àª²à«àªªàª¿àª•)")}</label>
+        <input value={bookingAddressForm.landmark} onChange={event => setBookingAddressForm(prev => ({ ...prev, landmark: event.target.value }))} placeholder={tx("Nearby school, shop or building", "à¤ªà¤¾à¤¸ à¤•à¤¾ à¤¸à¥à¤•à¥‚à¤², à¤¦à¥à¤•à¤¾à¤¨ à¤¯à¤¾ à¤¬à¤¿à¤²à¥à¤¡à¤¿à¤‚à¤—", "àª¨àªœà«€àª•àª¨à«€ àª¶àª¾àª³àª¾, àª¦à«àª•àª¾àª¨ àª…àª¥àªµàª¾ àª¬àª¿àª²à«àª¡àª¿àª‚àª—")} />
       </div>
       <div className="form-field">
-        <label>{tx("Contact number *", "संपर्क नंबर *", "સંપર્ક નંબર *")}</label>
-        <input type="tel" required value={bookingAddressForm.phone} onChange={event => setBookingAddressForm(prev => ({ ...prev, phone: event.target.value }))} placeholder={tx("Your phone number", "आपका फोन नंबर", "તમારો ફોન નંબર")} />
+        <label>{tx("Contact number *", "à¤¸à¤‚à¤ªà¤°à¥à¤• à¤¨à¤‚à¤¬à¤° *", "àª¸àª‚àªªàª°à«àª• àª¨àª‚àª¬àª° *")}</label>
+        <input type="tel" required value={bookingAddressForm.phone} onChange={event => setBookingAddressForm(prev => ({ ...prev, phone: event.target.value }))} placeholder={tx("Your phone number", "à¤†à¤ªà¤•à¤¾ à¤«à¥‹à¤¨ à¤¨à¤‚à¤¬à¤°", "àª¤àª®àª¾àª°à«‹ àª«à«‹àª¨ àª¨àª‚àª¬àª°")} />
       </div>
       <button type="button" className="subtle-button" onClick={captureBookingLocation}>
-        <MapPin size={16} /> {tx("Use my current location (optional)", "मेरी वर्तमान लोकेशन लें (वैकल्पिक)", "મારું વર્તમાન લોકેશન લો (વૈકલ્પિક)")}
+        <MapPin size={16} /> {tx("Use my current location (optional)", "à¤®à¥‡à¤°à¥€ à¤µà¤°à¥à¤¤à¤®à¤¾à¤¨ à¤²à¥‹à¤•à¥‡à¤¶à¤¨ à¤²à¥‡à¤‚ (à¤µà¥ˆà¤•à¤²à¥à¤ªà¤¿à¤•)", "àª®àª¾àª°à«àª‚ àªµàª°à«àª¤àª®àª¾àª¨ àª²à«‹àª•à«‡àª¶àª¨ àª²à«‹ (àªµà«ˆàª•àª²à«àªªàª¿àª•)")}
       </button>
       {bookingLocationStatus && <p className="form-hint">{bookingLocationStatus}</p>}
       <p className="form-hint">
         {tx(
           "Your address and contact number will be shared with the assigned service provider and ApanaSphere admin for this booking only. Payment is not collected in this demo.",
-          "आपका पता और संपर्क नंबर केवल इस बुकिंग के लिए संबंधित सर्विस प्रोवाइडर और ApanaSphere एडमिन के साथ साझा होगा। इस डेमो में भुगतान नहीं लिया जाएगा।",
-          "તમારું સરનામું અને સંપર્ક નંબર ફક્ત આ બુકિંગ માટે સંબંધિત સર્વિસ પ્રોવાઇડર અને ApanaSphere એડમિન સાથે શેર થશે. આ ડેમોમાં ચુકવણી લેવામાં આવતી નથી."
+          "à¤†à¤ªà¤•à¤¾ à¤ªà¤¤à¤¾ à¤”à¤° à¤¸à¤‚à¤ªà¤°à¥à¤• à¤¨à¤‚à¤¬à¤° à¤•à¥‡à¤µà¤² à¤‡à¤¸ à¤¬à¥à¤•à¤¿à¤‚à¤— à¤•à¥‡ à¤²à¤¿à¤ à¤¸à¤‚à¤¬à¤‚à¤§à¤¿à¤¤ à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤ªà¥à¤°à¥‹à¤µà¤¾à¤‡à¤¡à¤° à¤”à¤° ApanaSphere à¤à¤¡à¤®à¤¿à¤¨ à¤•à¥‡ à¤¸à¤¾à¤¥ à¤¸à¤¾à¤à¤¾ à¤¹à¥‹à¤—à¤¾à¥¤ à¤‡à¤¸ à¤¡à¥‡à¤®à¥‹ à¤®à¥‡à¤‚ à¤­à¥à¤—à¤¤à¤¾à¤¨ à¤¨à¤¹à¥€à¤‚ à¤²à¤¿à¤¯à¤¾ à¤œà¤¾à¤à¤—à¤¾à¥¤",
+          "àª¤àª®àª¾àª°à«àª‚ àª¸àª°àª¨àª¾àª®à«àª‚ àª…àª¨à«‡ àª¸àª‚àªªàª°à«àª• àª¨àª‚àª¬àª° àª«àª•à«àª¤ àª† àª¬à«àª•àª¿àª‚àª— àª®àª¾àªŸà«‡ àª¸àª‚àª¬àª‚àª§àª¿àª¤ àª¸àª°à«àªµàª¿àª¸ àªªà«àª°à«‹àªµàª¾àª‡àª¡àª° àª…àª¨à«‡ ApanaSphere àªàª¡àª®àª¿àª¨ àª¸àª¾àª¥à«‡ àª¶à«‡àª° àª¥àª¶à«‡. àª† àª¡à«‡àª®à«‹àª®àª¾àª‚ àªšà«àª•àªµàª£à«€ àª²à«‡àªµàª¾àª®àª¾àª‚ àª†àªµàª¤à«€ àª¨àª¥à«€."
         )}
       </p>
 
@@ -2612,8 +2738,8 @@ return (
         <Check size={17} />
         {tx(
           "Confirm booking request",
-          "बुकिंग अनुरोध कन्फर्म करें",
-          "બુકિંગ વિનંતી કન્ફર્મ કરો"
+          "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤…à¤¨à¥à¤°à¥‹à¤§ à¤•à¤¨à¥à¤«à¤°à¥à¤® à¤•à¤°à¥‡à¤‚",
+          "àª¬à«àª•àª¿àª‚àª— àªµàª¿àª¨àª‚àª¤à«€ àª•àª¨à«àª«àª°à«àª® àª•àª°à«‹"
         )}
       </button>
     </form>
@@ -2639,39 +2765,39 @@ function LandingPage({ onChooseRole }) {
   const [menuOpen, setMenuOpen] = useState(false);
 
   const copy = language === "hi" ? {
-    navFeatures: "विशेषताएँ", navAbout: "हमारे बारे में", navContact: "संपर्क",
-    eyebrow: "आपका समुदाय, आपके अवसर",
-    title: "अच्छे काम की शुरुआत अच्छे संपर्क से होती है।",
-    intro: "अपने समुदाय से जुड़ें, भरोसेमंद सेवाएँ खोजें और स्थानीय अवसरों को सार्थक प्रगति में बदलें।",
-    getStarted: "शुरू करें", community: "समुदाय से जुड़ें", communityText: "लोगों से जुड़ें, पोस्ट साझा करें और अपने आसपास के अवसर खोजें।",
-    services: "स्थानीय सेवाएँ खोजें", servicesText: "अपने क्षेत्र में कुशल सेवा प्रदाताओं को खोजें और काम बुक करें।",
-    work: "अपना काम बढ़ाएँ", workText: "अपनी सेवाएँ दिखाएँ, ग्राहकों से जुड़ें और अपने काम को आगे बढ़ाएँ।",
-    how: "ApanaSphere कैसे काम करता है", howText: "एक ही जगह पर समुदाय, सेवाएँ और भरोसेमंद कनेक्शन।",
-    step1: "अपना अकाउंट बनाएँ", step1Text: "यूज़र या वर्कर के रूप में जुड़ें।",
-    step2: "लोगों और सेवाओं को खोजें", step2Text: "कम्युनिटी पोस्ट देखें और स्थानीय सेवाएँ खोजें।",
-    step3: "जुड़ें और आगे बढ़ें", step3Text: "बातचीत करें, काम बुक करें और भरोसेमंद संबंध बनाएँ।",
-    trust: "भरोसे और पारदर्शिता के साथ", trustText: "स्पष्ट प्रोफाइल, सुरक्षित अकाउंट एक्सेस और काम की जानकारी के साथ बेहतर स्थानीय कनेक्शन बनाएँ।",
-    access: "ApanaSphere से जुड़ें", accessText: "नीचे अपना एक्सेस चुनें।",
+    navFeatures: "à¤µà¤¿à¤¶à¥‡à¤·à¤¤à¤¾à¤à¤", navAbout: "à¤¹à¤®à¤¾à¤°à¥‡ à¤¬à¤¾à¤°à¥‡ à¤®à¥‡à¤‚", navContact: "à¤¸à¤‚à¤ªà¤°à¥à¤•",
+    eyebrow: "à¤†à¤ªà¤•à¤¾ à¤¸à¤®à¥à¤¦à¤¾à¤¯, à¤†à¤ªà¤•à¥‡ à¤…à¤µà¤¸à¤°",
+    title: "à¤…à¤šà¥à¤›à¥‡ à¤•à¤¾à¤® à¤•à¥€ à¤¶à¥à¤°à¥à¤†à¤¤ à¤…à¤šà¥à¤›à¥‡ à¤¸à¤‚à¤ªà¤°à¥à¤• à¤¸à¥‡ à¤¹à¥‹à¤¤à¥€ à¤¹à¥ˆà¥¤",
+    intro: "à¤…à¤ªà¤¨à¥‡ à¤¸à¤®à¥à¤¦à¤¾à¤¯ à¤¸à¥‡ à¤œà¥à¤¡à¤¼à¥‡à¤‚, à¤­à¤°à¥‹à¤¸à¥‡à¤®à¤‚à¤¦ à¤¸à¥‡à¤µà¤¾à¤à¤ à¤–à¥‹à¤œà¥‡à¤‚ à¤”à¤° à¤¸à¥à¤¥à¤¾à¤¨à¥€à¤¯ à¤…à¤µà¤¸à¤°à¥‹à¤‚ à¤•à¥‹ à¤¸à¤¾à¤°à¥à¤¥à¤• à¤ªà¥à¤°à¤—à¤¤à¤¿ à¤®à¥‡à¤‚ à¤¬à¤¦à¤²à¥‡à¤‚à¥¤",
+    getStarted: "à¤¶à¥à¤°à¥‚ à¤•à¤°à¥‡à¤‚", community: "à¤¸à¤®à¥à¤¦à¤¾à¤¯ à¤¸à¥‡ à¤œà¥à¤¡à¤¼à¥‡à¤‚", communityText: "à¤²à¥‹à¤—à¥‹à¤‚ à¤¸à¥‡ à¤œà¥à¤¡à¤¼à¥‡à¤‚, à¤ªà¥‹à¤¸à¥à¤Ÿ à¤¸à¤¾à¤à¤¾ à¤•à¤°à¥‡à¤‚ à¤”à¤° à¤…à¤ªà¤¨à¥‡ à¤†à¤¸à¤ªà¤¾à¤¸ à¤•à¥‡ à¤…à¤µà¤¸à¤° à¤–à¥‹à¤œà¥‡à¤‚à¥¤",
+    services: "à¤¸à¥à¤¥à¤¾à¤¨à¥€à¤¯ à¤¸à¥‡à¤µà¤¾à¤à¤ à¤–à¥‹à¤œà¥‡à¤‚", servicesText: "à¤…à¤ªà¤¨à¥‡ à¤•à¥à¤·à¥‡à¤¤à¥à¤° à¤®à¥‡à¤‚ à¤•à¥à¤¶à¤² à¤¸à¥‡à¤µà¤¾ à¤ªà¥à¤°à¤¦à¤¾à¤¤à¤¾à¤“à¤‚ à¤•à¥‹ à¤–à¥‹à¤œà¥‡à¤‚ à¤”à¤° à¤•à¤¾à¤® à¤¬à¥à¤• à¤•à¤°à¥‡à¤‚à¥¤",
+    work: "à¤…à¤ªà¤¨à¤¾ à¤•à¤¾à¤® à¤¬à¤¢à¤¼à¤¾à¤à¤", workText: "à¤…à¤ªà¤¨à¥€ à¤¸à¥‡à¤µà¤¾à¤à¤ à¤¦à¤¿à¤–à¤¾à¤à¤, à¤—à¥à¤°à¤¾à¤¹à¤•à¥‹à¤‚ à¤¸à¥‡ à¤œà¥à¤¡à¤¼à¥‡à¤‚ à¤”à¤° à¤…à¤ªà¤¨à¥‡ à¤•à¤¾à¤® à¤•à¥‹ à¤†à¤—à¥‡ à¤¬à¤¢à¤¼à¤¾à¤à¤à¥¤",
+    how: "ApanaSphere à¤•à¥ˆà¤¸à¥‡ à¤•à¤¾à¤® à¤•à¤°à¤¤à¤¾ à¤¹à¥ˆ", howText: "à¤à¤• à¤¹à¥€ à¤œà¤—à¤¹ à¤ªà¤° à¤¸à¤®à¥à¤¦à¤¾à¤¯, à¤¸à¥‡à¤µà¤¾à¤à¤ à¤”à¤° à¤­à¤°à¥‹à¤¸à¥‡à¤®à¤‚à¤¦ à¤•à¤¨à¥‡à¤•à¥à¤¶à¤¨à¥¤",
+    step1: "à¤…à¤ªà¤¨à¤¾ à¤…à¤•à¤¾à¤‰à¤‚à¤Ÿ à¤¬à¤¨à¤¾à¤à¤", step1Text: "à¤¯à¥‚à¤œà¤¼à¤° à¤¯à¤¾ à¤µà¤°à¥à¤•à¤° à¤•à¥‡ à¤°à¥‚à¤ª à¤®à¥‡à¤‚ à¤œà¥à¤¡à¤¼à¥‡à¤‚à¥¤",
+    step2: "à¤²à¥‹à¤—à¥‹à¤‚ à¤”à¤° à¤¸à¥‡à¤µà¤¾à¤“à¤‚ à¤•à¥‹ à¤–à¥‹à¤œà¥‡à¤‚", step2Text: "à¤•à¤®à¥à¤¯à¥à¤¨à¤¿à¤Ÿà¥€ à¤ªà¥‹à¤¸à¥à¤Ÿ à¤¦à¥‡à¤–à¥‡à¤‚ à¤”à¤° à¤¸à¥à¤¥à¤¾à¤¨à¥€à¤¯ à¤¸à¥‡à¤µà¤¾à¤à¤ à¤–à¥‹à¤œà¥‡à¤‚à¥¤",
+    step3: "à¤œà¥à¤¡à¤¼à¥‡à¤‚ à¤”à¤° à¤†à¤—à¥‡ à¤¬à¤¢à¤¼à¥‡à¤‚", step3Text: "à¤¬à¤¾à¤¤à¤šà¥€à¤¤ à¤•à¤°à¥‡à¤‚, à¤•à¤¾à¤® à¤¬à¥à¤• à¤•à¤°à¥‡à¤‚ à¤”à¤° à¤­à¤°à¥‹à¤¸à¥‡à¤®à¤‚à¤¦ à¤¸à¤‚à¤¬à¤‚à¤§ à¤¬à¤¨à¤¾à¤à¤à¥¤",
+    trust: "à¤­à¤°à¥‹à¤¸à¥‡ à¤”à¤° à¤ªà¤¾à¤°à¤¦à¤°à¥à¤¶à¤¿à¤¤à¤¾ à¤•à¥‡ à¤¸à¤¾à¤¥", trustText: "à¤¸à¥à¤ªà¤·à¥à¤Ÿ à¤ªà¥à¤°à¥‹à¤«à¤¾à¤‡à¤², à¤¸à¥à¤°à¤•à¥à¤·à¤¿à¤¤ à¤…à¤•à¤¾à¤‰à¤‚à¤Ÿ à¤à¤•à¥à¤¸à¥‡à¤¸ à¤”à¤° à¤•à¤¾à¤® à¤•à¥€ à¤œà¤¾à¤¨à¤•à¤¾à¤°à¥€ à¤•à¥‡ à¤¸à¤¾à¤¥ à¤¬à¥‡à¤¹à¤¤à¤° à¤¸à¥à¤¥à¤¾à¤¨à¥€à¤¯ à¤•à¤¨à¥‡à¤•à¥à¤¶à¤¨ à¤¬à¤¨à¤¾à¤à¤à¥¤",
+    access: "ApanaSphere à¤¸à¥‡ à¤œà¥à¤¡à¤¼à¥‡à¤‚", accessText: "à¤¨à¥€à¤šà¥‡ à¤…à¤ªà¤¨à¤¾ à¤à¤•à¥à¤¸à¥‡à¤¸ à¤šà¥à¤¨à¥‡à¤‚à¥¤",
     user: "User Login", worker: "Worker Login", admin: "Admin Login",
-    userText: "कम्युनिटी, पोस्ट और बुकिंग", workerText: "सेवाएँ और काम मैनेज करें", adminText: "एडमिनिस्ट्रेशन के लिए सुरक्षित प्रवेश",
-    register: "नया User अकाउंट बनाएँ", footer: "आपकी अपनी दुनिया — कनेक्शन और अवसर"
+    userText: "à¤•à¤®à¥à¤¯à¥à¤¨à¤¿à¤Ÿà¥€, à¤ªà¥‹à¤¸à¥à¤Ÿ à¤”à¤° à¤¬à¥à¤•à¤¿à¤‚à¤—", workerText: "à¤¸à¥‡à¤µà¤¾à¤à¤ à¤”à¤° à¤•à¤¾à¤® à¤®à¥ˆà¤¨à¥‡à¤œ à¤•à¤°à¥‡à¤‚", adminText: "à¤à¤¡à¤®à¤¿à¤¨à¤¿à¤¸à¥à¤Ÿà¥à¤°à¥‡à¤¶à¤¨ à¤•à¥‡ à¤²à¤¿à¤ à¤¸à¥à¤°à¤•à¥à¤·à¤¿à¤¤ à¤ªà¥à¤°à¤µà¥‡à¤¶",
+    register: "à¤¨à¤¯à¤¾ User à¤…à¤•à¤¾à¤‰à¤‚à¤Ÿ à¤¬à¤¨à¤¾à¤à¤", footer: "à¤†à¤ªà¤•à¥€ à¤…à¤ªà¤¨à¥€ à¤¦à¥à¤¨à¤¿à¤¯à¤¾ â€” à¤•à¤¨à¥‡à¤•à¥à¤¶à¤¨ à¤”à¤° à¤…à¤µà¤¸à¤°"
   } : language === "gu" ? {
-    navFeatures: "વિશેષતાઓ", navAbout: "અમારા વિશે", navContact: "સંપર્ક",
-    eyebrow: "તમારો સમુદાય, તમારી તકો",
-    title: "સારા કામની શરૂઆત સારા સંપર્કથી થાય છે.",
-    intro: "તમારા સમુદાય સાથે જોડાઓ, વિશ્વસનીય સેવાઓ શોધો અને સ્થાનિક તકોને અર્થપૂર્ણ પ્રગતિમાં ફેરવો.",
-    getStarted: "શરૂ કરો", community: "સમુદાય સાથે જોડાઓ", communityText: "લોકો સાથે જોડાઓ, પોસ્ટ શેર કરો અને આસપાસની તકો શોધો.",
-    services: "સ્થાનિક સેવાઓ શોધો", servicesText: "તમારા વિસ્તારમાં કુશળ સેવા પ્રદાતાઓ શોધો અને કામ બુક કરો.",
-    work: "તમારા કામને આગળ વધારો", workText: "તમારી સેવાઓ બતાવો, ગ્રાહકો સાથે જોડાઓ અને કામ વધારો.",
-    how: "ApanaSphere કેવી રીતે કામ કરે છે", howText: "સમુદાય, સેવાઓ અને વિશ્વસનીય સંપર્કો એક જ જગ્યાએ.",
-    step1: "તમારું એકાઉન્ટ બનાવો", step1Text: "યુઝર અથવા વર્કર તરીકે જોડાઓ.",
-    step2: "લોકો અને સેવાઓ શોધો", step2Text: "સમુદાયની પોસ્ટ જુઓ અને સ્થાનિક સેવાઓ શોધો.",
-    step3: "જોડાઓ અને આગળ વધો", step3Text: "વાતચીત કરો, કામ બુક કરો અને વિશ્વાસભર્યા સંબંધો બનાવો.",
-    trust: "વિશ્વાસ અને પારદર્શિતા સાથે", trustText: "સ્પષ્ટ પ્રોફાઇલ, સુરક્ષિત એકાઉન્ટ ઍક્સેસ અને કામની માહિતી સાથે સારા સ્થાનિક સંપર્કો બનાવો.",
-    access: "ApanaSphere સાથે જોડાઓ", accessText: "નીચે તમારો ઍક્સેસ પસંદ કરો.",
+    navFeatures: "àªµàª¿àª¶à«‡àª·àª¤àª¾àª“", navAbout: "àª…àª®àª¾àª°àª¾ àªµàª¿àª¶à«‡", navContact: "àª¸àª‚àªªàª°à«àª•",
+    eyebrow: "àª¤àª®àª¾àª°à«‹ àª¸àª®à«àª¦àª¾àª¯, àª¤àª®àª¾àª°à«€ àª¤àª•à«‹",
+    title: "àª¸àª¾àª°àª¾ àª•àª¾àª®àª¨à«€ àª¶àª°à«‚àª†àª¤ àª¸àª¾àª°àª¾ àª¸àª‚àªªàª°à«àª•àª¥à«€ àª¥àª¾àª¯ àª›à«‡.",
+    intro: "àª¤àª®àª¾àª°àª¾ àª¸àª®à«àª¦àª¾àª¯ àª¸àª¾àª¥à«‡ àªœà«‹àª¡àª¾àª“, àªµàª¿àª¶à«àªµàª¸àª¨à«€àª¯ àª¸à«‡àªµàª¾àª“ àª¶à«‹àª§à«‹ àª…àª¨à«‡ àª¸à«àª¥àª¾àª¨àª¿àª• àª¤àª•à«‹àª¨à«‡ àª…àª°à«àª¥àªªà«‚àª°à«àª£ àªªà«àª°àª—àª¤àª¿àª®àª¾àª‚ àª«à«‡àª°àªµà«‹.",
+    getStarted: "àª¶àª°à«‚ àª•àª°à«‹", community: "àª¸àª®à«àª¦àª¾àª¯ àª¸àª¾àª¥à«‡ àªœà«‹àª¡àª¾àª“", communityText: "àª²à«‹àª•à«‹ àª¸àª¾àª¥à«‡ àªœà«‹àª¡àª¾àª“, àªªà«‹àª¸à«àªŸ àª¶à«‡àª° àª•àª°à«‹ àª…àª¨à«‡ àª†àª¸àªªàª¾àª¸àª¨à«€ àª¤àª•à«‹ àª¶à«‹àª§à«‹.",
+    services: "àª¸à«àª¥àª¾àª¨àª¿àª• àª¸à«‡àªµàª¾àª“ àª¶à«‹àª§à«‹", servicesText: "àª¤àª®àª¾àª°àª¾ àªµàª¿àª¸à«àª¤àª¾àª°àª®àª¾àª‚ àª•à«àª¶àª³ àª¸à«‡àªµàª¾ àªªà«àª°àª¦àª¾àª¤àª¾àª“ àª¶à«‹àª§à«‹ àª…àª¨à«‡ àª•àª¾àª® àª¬à«àª• àª•àª°à«‹.",
+    work: "àª¤àª®àª¾àª°àª¾ àª•àª¾àª®àª¨à«‡ àª†àª—àª³ àªµàª§àª¾àª°à«‹", workText: "àª¤àª®àª¾àª°à«€ àª¸à«‡àªµàª¾àª“ àª¬àª¤àª¾àªµà«‹, àª—à«àª°àª¾àª¹àª•à«‹ àª¸àª¾àª¥à«‡ àªœà«‹àª¡àª¾àª“ àª…àª¨à«‡ àª•àª¾àª® àªµàª§àª¾àª°à«‹.",
+    how: "ApanaSphere àª•à«‡àªµà«€ àª°à«€àª¤à«‡ àª•àª¾àª® àª•àª°à«‡ àª›à«‡", howText: "àª¸àª®à«àª¦àª¾àª¯, àª¸à«‡àªµàª¾àª“ àª…àª¨à«‡ àªµàª¿àª¶à«àªµàª¸àª¨à«€àª¯ àª¸àª‚àªªàª°à«àª•à«‹ àªàª• àªœ àªœàª—à«àª¯àª¾àª.",
+    step1: "àª¤àª®àª¾àª°à«àª‚ àªàª•àª¾àª‰àª¨à«àªŸ àª¬àª¨àª¾àªµà«‹", step1Text: "àª¯à«àªàª° àª…àª¥àªµàª¾ àªµàª°à«àª•àª° àª¤àª°à«€àª•à«‡ àªœà«‹àª¡àª¾àª“.",
+    step2: "àª²à«‹àª•à«‹ àª…àª¨à«‡ àª¸à«‡àªµàª¾àª“ àª¶à«‹àª§à«‹", step2Text: "àª¸àª®à«àª¦àª¾àª¯àª¨à«€ àªªà«‹àª¸à«àªŸ àªœà«àª“ àª…àª¨à«‡ àª¸à«àª¥àª¾àª¨àª¿àª• àª¸à«‡àªµàª¾àª“ àª¶à«‹àª§à«‹.",
+    step3: "àªœà«‹àª¡àª¾àª“ àª…àª¨à«‡ àª†àª—àª³ àªµàª§à«‹", step3Text: "àªµàª¾àª¤àªšà«€àª¤ àª•àª°à«‹, àª•àª¾àª® àª¬à«àª• àª•àª°à«‹ àª…àª¨à«‡ àªµàª¿àª¶à«àªµàª¾àª¸àª­àª°à«àª¯àª¾ àª¸àª‚àª¬àª‚àª§à«‹ àª¬àª¨àª¾àªµà«‹.",
+    trust: "àªµàª¿àª¶à«àªµàª¾àª¸ àª…àª¨à«‡ àªªàª¾àª°àª¦àª°à«àª¶àª¿àª¤àª¾ àª¸àª¾àª¥à«‡", trustText: "àª¸à«àªªàª·à«àªŸ àªªà«àª°à«‹àª«àª¾àª‡àª², àª¸à«àª°àª•à«àª·àª¿àª¤ àªàª•àª¾àª‰àª¨à«àªŸ àªàª•à«àª¸à«‡àª¸ àª…àª¨à«‡ àª•àª¾àª®àª¨à«€ àª®àª¾àª¹àª¿àª¤à«€ àª¸àª¾àª¥à«‡ àª¸àª¾àª°àª¾ àª¸à«àª¥àª¾àª¨àª¿àª• àª¸àª‚àªªàª°à«àª•à«‹ àª¬àª¨àª¾àªµà«‹.",
+    access: "ApanaSphere àª¸àª¾àª¥à«‡ àªœà«‹àª¡àª¾àª“", accessText: "àª¨à«€àªšà«‡ àª¤àª®àª¾àª°à«‹ àªàª•à«àª¸à«‡àª¸ àªªàª¸àª‚àª¦ àª•àª°à«‹.",
     user: "User Login", worker: "Worker Login", admin: "Admin Login",
-    userText: "સમુદાય, પોસ્ટ અને બુકિંગ", workerText: "સેવાઓ અને કામ મેનેજ કરો", adminText: "એડમિનિસ્ટ્રેશન માટે સુરક્ષિત પ્રવેશ",
-    register: "નવું User એકાઉન્ટ બનાવો", footer: "તમારી પોતાની દુનિયા — સંપર્કો અને તકો"
+    userText: "àª¸àª®à«àª¦àª¾àª¯, àªªà«‹àª¸à«àªŸ àª…àª¨à«‡ àª¬à«àª•àª¿àª‚àª—", workerText: "àª¸à«‡àªµàª¾àª“ àª…àª¨à«‡ àª•àª¾àª® àª®à«‡àª¨à«‡àªœ àª•àª°à«‹", adminText: "àªàª¡àª®àª¿àª¨àª¿àª¸à«àªŸà«àª°à«‡àª¶àª¨ àª®àª¾àªŸà«‡ àª¸à«àª°àª•à«àª·àª¿àª¤ àªªà«àª°àªµà«‡àª¶",
+    register: "àª¨àªµà«àª‚ User àªàª•àª¾àª‰àª¨à«àªŸ àª¬àª¨àª¾àªµà«‹", footer: "àª¤àª®àª¾àª°à«€ àªªà«‹àª¤àª¾àª¨à«€ àª¦à«àª¨àª¿àª¯àª¾ â€” àª¸àª‚àªªàª°à«àª•à«‹ àª…àª¨à«‡ àª¤àª•à«‹"
   } : {
     navFeatures: "Features", navAbout: "About", navContact: "Contact",
     eyebrow: "YOUR COMMUNITY, YOUR OPPORTUNITIES",
@@ -2697,7 +2823,7 @@ function LandingPage({ onChooseRole }) {
     <div className="public-landing">
       <header className="public-nav">
         <a className="public-brand" href="#landing-home" aria-label="ApanaSphere home">
-          <img src="/apanasphere-logo.jpg" alt="ApanaSphere"/>
+          <img src="/apanasphere-logo-light.png" alt="ApanaSphere"/>
         </a>
         <button className="public-menu-toggle" type="button" onClick={() => setMenuOpen(value => !value)} aria-label="Toggle navigation">
           <Menu size={22}/>
@@ -2728,7 +2854,7 @@ function LandingPage({ onChooseRole }) {
             <div className="public-art-circle circle-b"/>
             <div className="public-art-card art-card-one"><Users size={22}/><strong>Community</strong><small>Connect locally</small></div>
             <div className="public-art-card art-card-two"><BriefcaseBusiness size={22}/><strong>Skilled work</strong><small>Discover services</small></div>
-            <div className="public-art-center"><img src="/apanasphere-logo.jpg" alt="ApanaSphere logo"/></div>
+            <div className="public-art-center"><img src="/apanasphere-logo-light.png" alt="ApanaSphere logo"/></div>
           </div>
         </section>
 
@@ -2762,42 +2888,45 @@ function LandingPage({ onChooseRole }) {
             <button className="public-access-card" type="button" onClick={() => onChooseRole("services", "login")}><span><BriefcaseBusiness size={25}/></span><strong>{copy.worker}</strong><small>{copy.workerText}</small><i><ArrowUpRight size={18}/></i></button>
             <button className="public-access-card" type="button" onClick={() => onChooseRole("admin", "login")}><span><ShieldCheck size={25}/></span><strong>{copy.admin}</strong><small>{copy.adminText}</small><i><ArrowUpRight size={18}/></i></button>
           </div>
-          <button type="button" className="public-register-link" onClick={() => onChooseRole("user", "register")}>{copy.register}<ArrowRight size={16}/></button>
+          <div className="public-register-actions">
+            <button type="button" className="public-register-link" onClick={() => onChooseRole("user", "register")}>Create a user account <ArrowRight size={16}/></button>
+            <button type="button" className="public-register-link" onClick={() => onChooseRole("services", "register")}>Create a worker account <ArrowRight size={16}/></button>
+          </div>
         </section>
       </main>
 
       <footer className="public-footer" id="landing-contact">
-        <img src="/apanasphere-logo.jpg" alt="ApanaSphere"/>
+        <img src="/apanasphere-logo-light.png" alt="ApanaSphere"/>
         <p>{copy.footer}</p>
-        <span>© ApanaSphere 2026 · Made for local connections across India</span>
+        <span>Â© ApanaSphere 2026 Â· Made for local connections across India</span>
       </footer>
     </div>
   );
 }
 
-function AuthScreen({ mode, setMode, form, setForm, error, onSubmit, role, onBack }) {
+function AuthScreen({ mode, setMode, form, setForm, error, success, onSubmit, role, onBack }) {
   const { language } = useLanguage();
   const [showPassword, setShowPassword] = useState(false);
 
   const labels = language === "hi"
-    ? { welcome: "वापसी पर स्वागत है", join: "समुदाय से जुड़ें", signIn: "ApanaSphere में लॉगिन करें", create: "अपना अकाउंट बनाएँ", continue: "अपने वर्कस्पेस में आगे बढ़ें", name: "पूरा नाम", username: "यूज़रनेम", email: "ईमेल पता", password: "पासवर्ड", confirm: "पासवर्ड की पुष्टि करें", newUser: "ApanaSphere पर नए हैं?", existing: "पहले से अकाउंट है?", createAccount: "अकाउंट बनाएँ", safe: "आपका डेटा सुरक्षित है", secure: "अपने रजिस्टर्ड यूज़रनेम और पासवर्ड से लॉगिन करें।", legal: "आगे बढ़कर आप ApanaSphere का जिम्मेदारी से उपयोग करने के लिए सहमत हैं।", back: "होम पेज पर वापस जाएँ", user: "यूज़र", worker: "वर्कर", admin: "एडमिन" }
+    ? { welcome: "à¤µà¤¾à¤ªà¤¸à¥€ à¤ªà¤° à¤¸à¥à¤µà¤¾à¤—à¤¤ à¤¹à¥ˆ", join: "à¤¸à¤®à¥à¤¦à¤¾à¤¯ à¤¸à¥‡ à¤œà¥à¤¡à¤¼à¥‡à¤‚", signIn: "ApanaSphere à¤®à¥‡à¤‚ à¤²à¥‰à¤—à¤¿à¤¨ à¤•à¤°à¥‡à¤‚", create: "à¤…à¤ªà¤¨à¤¾ à¤…à¤•à¤¾à¤‰à¤‚à¤Ÿ à¤¬à¤¨à¤¾à¤à¤", continue: "à¤…à¤ªà¤¨à¥‡ à¤µà¤°à¥à¤•à¤¸à¥à¤ªà¥‡à¤¸ à¤®à¥‡à¤‚ à¤†à¤—à¥‡ à¤¬à¤¢à¤¼à¥‡à¤‚", name: "à¤ªà¥‚à¤°à¤¾ à¤¨à¤¾à¤®", username: "à¤¯à¥‚à¤œà¤¼à¤°à¤¨à¥‡à¤®", email: "à¤ˆà¤®à¥‡à¤² à¤ªà¤¤à¤¾", password: "à¤ªà¤¾à¤¸à¤µà¤°à¥à¤¡", confirm: "à¤ªà¤¾à¤¸à¤µà¤°à¥à¤¡ à¤•à¥€ à¤ªà¥à¤·à¥à¤Ÿà¤¿ à¤•à¤°à¥‡à¤‚", newUser: "ApanaSphere à¤ªà¤° à¤¨à¤ à¤¹à¥ˆà¤‚?", existing: "à¤ªà¤¹à¤²à¥‡ à¤¸à¥‡ à¤…à¤•à¤¾à¤‰à¤‚à¤Ÿ à¤¹à¥ˆ?", createAccount: "à¤…à¤•à¤¾à¤‰à¤‚à¤Ÿ à¤¬à¤¨à¤¾à¤à¤", safe: "à¤†à¤ªà¤•à¤¾ à¤¡à¥‡à¤Ÿà¤¾ à¤¸à¥à¤°à¤•à¥à¤·à¤¿à¤¤ à¤¹à¥ˆ", secure: "à¤…à¤ªà¤¨à¥‡ à¤°à¤œà¤¿à¤¸à¥à¤Ÿà¤°à¥à¤¡ à¤¯à¥‚à¤œà¤¼à¤°à¤¨à¥‡à¤® à¤”à¤° à¤ªà¤¾à¤¸à¤µà¤°à¥à¤¡ à¤¸à¥‡ à¤²à¥‰à¤—à¤¿à¤¨ à¤•à¤°à¥‡à¤‚à¥¤", legal: "à¤†à¤—à¥‡ à¤¬à¤¢à¤¼à¤•à¤° à¤†à¤ª ApanaSphere à¤•à¤¾ à¤œà¤¿à¤®à¥à¤®à¥‡à¤¦à¤¾à¤°à¥€ à¤¸à¥‡ à¤‰à¤ªà¤¯à¥‹à¤— à¤•à¤°à¤¨à¥‡ à¤•à¥‡ à¤²à¤¿à¤ à¤¸à¤¹à¤®à¤¤ à¤¹à¥ˆà¤‚à¥¤", back: "à¤¹à¥‹à¤® à¤ªà¥‡à¤œ à¤ªà¤° à¤µà¤¾à¤ªà¤¸ à¤œà¤¾à¤à¤", user: "à¤¯à¥‚à¤œà¤¼à¤°", worker: "à¤µà¤°à¥à¤•à¤°", admin: "à¤à¤¡à¤®à¤¿à¤¨" }
     : language === "gu"
-    ? { welcome: "ફરી સ્વાગત છે", join: "સમુદાયમાં જોડાઓ", signIn: "ApanaSphere માં સાઇન ઇન કરો", create: "તમારું એકાઉન્ટ બનાવો", continue: "તમારા વર્કસ્પેસમાં આગળ વધો", name: "પૂરું નામ", username: "યુઝરનેમ", email: "ઈમેલ સરનામું", password: "પાસવર્ડ", confirm: "પાસવર્ડની પુષ્ટિ કરો", newUser: "ApanaSphere પર નવા છો?", existing: "પહેલેથી એકાઉન્ટ છે?", createAccount: "એકાઉન્ટ બનાવો", safe: "તમારો ડેટા સુરક્ષિત છે", secure: "તમારા નોંધાયેલા યુઝરનેમ અને પાસવર્ડથી સાઇન ઇન કરો.", legal: "આગળ વધીને તમે ApanaSphere નો જવાબદારીપૂર્વક ઉપયોગ કરવા સંમત થાઓ છો.", back: "હોમ પેજ પર પાછા જાઓ", user: "યુઝર", worker: "વર્કર", admin: "એડમિન" }
+    ? { welcome: "àª«àª°à«€ àª¸à«àªµàª¾àª—àª¤ àª›à«‡", join: "àª¸àª®à«àª¦àª¾àª¯àª®àª¾àª‚ àªœà«‹àª¡àª¾àª“", signIn: "ApanaSphere àª®àª¾àª‚ àª¸àª¾àª‡àª¨ àª‡àª¨ àª•àª°à«‹", create: "àª¤àª®àª¾àª°à«àª‚ àªàª•àª¾àª‰àª¨à«àªŸ àª¬àª¨àª¾àªµà«‹", continue: "àª¤àª®àª¾àª°àª¾ àªµàª°à«àª•àª¸à«àªªà«‡àª¸àª®àª¾àª‚ àª†àª—àª³ àªµàª§à«‹", name: "àªªà«‚àª°à«àª‚ àª¨àª¾àª®", username: "àª¯à«àªàª°àª¨à«‡àª®", email: "àªˆàª®à«‡àª² àª¸àª°àª¨àª¾àª®à«àª‚", password: "àªªàª¾àª¸àªµàª°à«àª¡", confirm: "àªªàª¾àª¸àªµàª°à«àª¡àª¨à«€ àªªà«àª·à«àªŸàª¿ àª•àª°à«‹", newUser: "ApanaSphere àªªàª° àª¨àªµàª¾ àª›à«‹?", existing: "àªªàª¹à«‡àª²à«‡àª¥à«€ àªàª•àª¾àª‰àª¨à«àªŸ àª›à«‡?", createAccount: "àªàª•àª¾àª‰àª¨à«àªŸ àª¬àª¨àª¾àªµà«‹", safe: "àª¤àª®àª¾àª°à«‹ àª¡à«‡àªŸàª¾ àª¸à«àª°àª•à«àª·àª¿àª¤ àª›à«‡", secure: "àª¤àª®àª¾àª°àª¾ àª¨à«‹àª‚àª§àª¾àª¯à«‡àª²àª¾ àª¯à«àªàª°àª¨à«‡àª® àª…àª¨à«‡ àªªàª¾àª¸àªµàª°à«àª¡àª¥à«€ àª¸àª¾àª‡àª¨ àª‡àª¨ àª•àª°à«‹.", legal: "àª†àª—àª³ àªµàª§à«€àª¨à«‡ àª¤àª®à«‡ ApanaSphere àª¨à«‹ àªœàªµàª¾àª¬àª¦àª¾àª°à«€àªªà«‚àª°à«àªµàª• àª‰àªªàª¯à«‹àª— àª•àª°àªµàª¾ àª¸àª‚àª®àª¤ àª¥àª¾àª“ àª›à«‹.", back: "àª¹à«‹àª® àªªà«‡àªœ àªªàª° àªªàª¾àª›àª¾ àªœàª¾àª“", user: "àª¯à«àªàª°", worker: "àªµàª°à«àª•àª°", admin: "àªàª¡àª®àª¿àª¨" }
     : { welcome: "WELCOME BACK", join: "JOIN THE COMMUNITY", signIn: "Sign in to ApanaSphere", create: "Create your account", continue: "Continue to your workspace", name: "Full name", username: "Username", email: "Email address", password: "Password", confirm: "Confirm password", newUser: "New to ApanaSphere?", existing: "Already have an account?", createAccount: "Create an account", safe: "Your data is safe with us", secure: "Sign in with your registered username and password.", legal: "By continuing, you agree to use ApanaSphere respectfully and responsibly.", back: "Back to home page", user: "User", worker: "Worker", admin: "Admin" };
 
   const roleName = role === "admin" ? labels.admin : role === "services" ? labels.worker : labels.user;
-  const canRegister = role === "user";
+  const canRegister = role !== "admin";
 
   return (
     <div className="auth-page redesigned-auth auth-only-page">
       <header className="auth-topnav auth-only-topnav">
         <button className="auth-back-home" type="button" onClick={onBack}><ArrowLeft size={17}/>{labels.back}</button>
-        <div className="auth-only-brand"><img src="/apanasphere-logo.jpg" alt="ApanaSphere"/></div>
+        <div className="auth-only-brand"><img src="/apanasphere-logo-light.png" alt="ApanaSphere"/></div>
         <span className="auth-role-pill">{roleName} access</span>
       </header>
       <main className="auth-only-main">
         <div className="auth-card redesigned-card auth-only-card">
-          <div className="auth-card-logo"><img src="/apanasphere-logo.jpg" alt="ApanaSphere"/></div>
+          <div className="auth-card-logo"><img src="/apanasphere-logo-light.png" alt="ApanaSphere"/></div>
           <span className="eyebrow">{mode === "login" ? labels.welcome : labels.join}</span>
           <h2>{mode === "login" ? `${roleName} ${labels.signIn}` : labels.create}</h2>
           <p className="auth-subtitle">{labels.continue}</p>
@@ -2808,6 +2937,15 @@ function AuthScreen({ mode, setMode, form, setForm, error, onSubmit, role, onBac
                 <label>{labels.name}<input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="Enter your full name" autoComplete="name" required/></label>
                 <label><span className="auth-label"><CircleUserRound size={16}/>{labels.username}</span><input type="text" value={form.username} onChange={e => setForm({ ...form, username: e.target.value })} placeholder="Choose a username" autoComplete="username" required/></label>
                 <label><span className="auth-label"><Mail size={16}/>{labels.email}</span><input type="email" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="you@example.com" autoComplete="email" required/></label>
+                {role === "services" && (
+                  <>
+                    <label>Skills / Work categories<input value={form.skills || ""} onChange={e => setForm({ ...form, skills: e.target.value })} placeholder="e.g. Electrician, plumbing, web development" required/></label>
+                    <label>Years of experience<input type="number" min="0" max="60" value={form.experience_years ?? "0"} onChange={e => setForm({ ...form, experience_years: e.target.value })} required/></label>
+                    <label>Experience details<textarea value={form.experience_details || ""} onChange={e => setForm({ ...form, experience_details: e.target.value })} placeholder="Describe your work experience and relevant skills" rows="3" required/></label>
+                    <label>Note for admin (optional)<textarea value={form.application_note || ""} onChange={e => setForm({ ...form, application_note: e.target.value })} placeholder="Anything else you want the admin to know" rows="2"/></label>
+                    <p className="auth-legal">Your worker access will be enabled after admin review and approval.</p>
+                  </>
+                )}
               </>
             )}
             {mode === "login" && (
@@ -2822,6 +2960,7 @@ function AuthScreen({ mode, setMode, form, setForm, error, onSubmit, role, onBac
             </label>
             {mode === "register" && <label><span className="auth-label"><LockKeyhole size={16}/>{labels.confirm}</span><input type="password" minLength="6" value={form.password2} onChange={e => setForm({ ...form, password2: e.target.value })} placeholder="Re-enter your password" autoComplete="new-password" required/></label>}
             {error && <p className="form-error" role="alert">{error}</p>}
+            {success && <p className="auth-success" role="status">{success}</p>}
             <button className="primary-button auth-submit" type="submit">{mode === "login" ? labels.signIn : labels.createAccount}<ArrowRight size={17}/></button>
           </form>
 
@@ -2858,36 +2997,36 @@ function AuthScreen({ mode, setMode, form, setForm, error, onSubmit, role, onBac
           incomeNote: "Sum of bookings marked Completed", workTip: "Keep your listings clear and up to date to help customers find you."
         },
         hi: {
-          eyebrow: "वर्कस्पेस", title: "आपके काम का पूरा विवरण",
-          intro: "अपनी सेवाएँ मैनेज करें, ग्राहकों को जवाब दें और काम की गतिविधि देखें।",
-          listings: "मेरी लिस्टिंग", active: "सक्रिय लिस्टिंग", pending: "लंबित अनुरोध",
-          completed: "पूरा हुआ काम", earnings: "पूरे काम की राशि",
-          quick: "त्वरित कार्य", add: "नई सेवा प्रकाशित करें",
-          addText: "ग्राहकों के लिए नई सर्विस लिस्टिंग बनाएँ।",
-          manage: "मेरी लिस्टिंग मैनेज करें", manageText: "अपनी सेवाओं को एडिट या हटाएँ।",
-          requests: "बुकिंग अनुरोध", requestsText: "अनुरोध देखें और उनका स्टेटस अपडेट करें।",
-          discover: "सेवाएँ खोजें", discoverText: "ApanaSphere पर अन्य काम और सेवाएँ देखें।",
-          recent: "हाल के बुकिंग अनुरोध", viewAll: "सभी बुकिंग देखें",
-          customer: "ग्राहक", service: "सेवा", date: "तारीख", status: "स्थिति",
-          noBookings: "अभी कोई बुकिंग अनुरोध नहीं है।", noListings: "आपने अभी कोई सेवा प्रकाशित नहीं की है।",
-          viewListings: "मेरी लिस्टिंग देखें", allWork: "आपकी प्रकाशित सेवाएँ",
-          incomeNote: "Completed बुकिंग की कुल राशि", workTip: "ग्राहकों को आपको खोजने में मदद के लिए अपनी लिस्टिंग साफ़ और अपडेट रखें।"
+          eyebrow: "à¤µà¤°à¥à¤•à¤¸à¥à¤ªà¥‡à¤¸", title: "à¤†à¤ªà¤•à¥‡ à¤•à¤¾à¤® à¤•à¤¾ à¤ªà¥‚à¤°à¤¾ à¤µà¤¿à¤µà¤°à¤£",
+          intro: "à¤…à¤ªà¤¨à¥€ à¤¸à¥‡à¤µà¤¾à¤à¤ à¤®à¥ˆà¤¨à¥‡à¤œ à¤•à¤°à¥‡à¤‚, à¤—à¥à¤°à¤¾à¤¹à¤•à¥‹à¤‚ à¤•à¥‹ à¤œà¤µà¤¾à¤¬ à¤¦à¥‡à¤‚ à¤”à¤° à¤•à¤¾à¤® à¤•à¥€ à¤—à¤¤à¤¿à¤µà¤¿à¤§à¤¿ à¤¦à¥‡à¤–à¥‡à¤‚à¥¤",
+          listings: "à¤®à¥‡à¤°à¥€ à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤—", active: "à¤¸à¤•à¥à¤°à¤¿à¤¯ à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤—", pending: "à¤²à¤‚à¤¬à¤¿à¤¤ à¤…à¤¨à¥à¤°à¥‹à¤§",
+          completed: "à¤ªà¥‚à¤°à¤¾ à¤¹à¥à¤† à¤•à¤¾à¤®", earnings: "à¤ªà¥‚à¤°à¥‡ à¤•à¤¾à¤® à¤•à¥€ à¤°à¤¾à¤¶à¤¿",
+          quick: "à¤¤à¥à¤µà¤°à¤¿à¤¤ à¤•à¤¾à¤°à¥à¤¯", add: "à¤¨à¤ˆ à¤¸à¥‡à¤µà¤¾ à¤ªà¥à¤°à¤•à¤¾à¤¶à¤¿à¤¤ à¤•à¤°à¥‡à¤‚",
+          addText: "à¤—à¥à¤°à¤¾à¤¹à¤•à¥‹à¤‚ à¤•à¥‡ à¤²à¤¿à¤ à¤¨à¤ˆ à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤— à¤¬à¤¨à¤¾à¤à¤à¥¤",
+          manage: "à¤®à¥‡à¤°à¥€ à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤— à¤®à¥ˆà¤¨à¥‡à¤œ à¤•à¤°à¥‡à¤‚", manageText: "à¤…à¤ªà¤¨à¥€ à¤¸à¥‡à¤µà¤¾à¤“à¤‚ à¤•à¥‹ à¤à¤¡à¤¿à¤Ÿ à¤¯à¤¾ à¤¹à¤Ÿà¤¾à¤à¤à¥¤",
+          requests: "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤…à¤¨à¥à¤°à¥‹à¤§", requestsText: "à¤…à¤¨à¥à¤°à¥‹à¤§ à¤¦à¥‡à¤–à¥‡à¤‚ à¤”à¤° à¤‰à¤¨à¤•à¤¾ à¤¸à¥à¤Ÿà¥‡à¤Ÿà¤¸ à¤…à¤ªà¤¡à¥‡à¤Ÿ à¤•à¤°à¥‡à¤‚à¥¤",
+          discover: "à¤¸à¥‡à¤µà¤¾à¤à¤ à¤–à¥‹à¤œà¥‡à¤‚", discoverText: "ApanaSphere à¤ªà¤° à¤…à¤¨à¥à¤¯ à¤•à¤¾à¤® à¤”à¤° à¤¸à¥‡à¤µà¤¾à¤à¤ à¤¦à¥‡à¤–à¥‡à¤‚à¥¤",
+          recent: "à¤¹à¤¾à¤² à¤•à¥‡ à¤¬à¥à¤•à¤¿à¤‚à¤— à¤…à¤¨à¥à¤°à¥‹à¤§", viewAll: "à¤¸à¤­à¥€ à¤¬à¥à¤•à¤¿à¤‚à¤— à¤¦à¥‡à¤–à¥‡à¤‚",
+          customer: "à¤—à¥à¤°à¤¾à¤¹à¤•", service: "à¤¸à¥‡à¤µà¤¾", date: "à¤¤à¤¾à¤°à¥€à¤–", status: "à¤¸à¥à¤¥à¤¿à¤¤à¤¿",
+          noBookings: "à¤…à¤­à¥€ à¤•à¥‹à¤ˆ à¤¬à¥à¤•à¤¿à¤‚à¤— à¤…à¤¨à¥à¤°à¥‹à¤§ à¤¨à¤¹à¥€à¤‚ à¤¹à¥ˆà¥¤", noListings: "à¤†à¤ªà¤¨à¥‡ à¤…à¤­à¥€ à¤•à¥‹à¤ˆ à¤¸à¥‡à¤µà¤¾ à¤ªà¥à¤°à¤•à¤¾à¤¶à¤¿à¤¤ à¤¨à¤¹à¥€à¤‚ à¤•à¥€ à¤¹à¥ˆà¥¤",
+          viewListings: "à¤®à¥‡à¤°à¥€ à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤— à¤¦à¥‡à¤–à¥‡à¤‚", allWork: "à¤†à¤ªà¤•à¥€ à¤ªà¥à¤°à¤•à¤¾à¤¶à¤¿à¤¤ à¤¸à¥‡à¤µà¤¾à¤à¤",
+          incomeNote: "Completed à¤¬à¥à¤•à¤¿à¤‚à¤— à¤•à¥€ à¤•à¥à¤² à¤°à¤¾à¤¶à¤¿", workTip: "à¤—à¥à¤°à¤¾à¤¹à¤•à¥‹à¤‚ à¤•à¥‹ à¤†à¤ªà¤•à¥‹ à¤–à¥‹à¤œà¤¨à¥‡ à¤®à¥‡à¤‚ à¤®à¤¦à¤¦ à¤•à¥‡ à¤²à¤¿à¤ à¤…à¤ªà¤¨à¥€ à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤— à¤¸à¤¾à¤«à¤¼ à¤”à¤° à¤…à¤ªà¤¡à¥‡à¤Ÿ à¤°à¤–à¥‡à¤‚à¥¤"
         },
         gu: {
-          eyebrow: "વર્કસ્પેસ", title: "તમારા કામની એક નજર",
-          intro: "તમારી સેવાઓ મેનેજ કરો, ગ્રાહકોને જવાબ આપો અને કામની પ્રવૃત્તિ જુઓ.",
-          listings: "મારી લિસ્ટિંગ", active: "સક્રિય લિસ્ટિંગ", pending: "બાકી વિનંતીઓ",
-          completed: "પૂર્ણ થયેલ કામ", earnings: "પૂર્ણ કામની રકમ",
-          quick: "ઝડપી કામગીરી", add: "નવી સેવા પ્રકાશિત કરો",
-          addText: "ગ્રાહકો માટે નવી સર્વિસ લિસ્ટિંગ બનાવો.",
-          manage: "મારી લિસ્ટિંગ મેનેજ કરો", manageText: "તમારી સેવાઓ એડિટ અથવા દૂર કરો.",
-          requests: "બુકિંગ વિનંતીઓ", requestsText: "વિનંતીઓ જુઓ અને તેમની સ્થિતિ અપડેટ કરો.",
-          discover: "સેવાઓ શોધો", discoverText: "ApanaSphere પર અન્ય કામ અને સેવાઓ જુઓ.",
-          recent: "તાજેતરની બુકિંગ વિનંતીઓ", viewAll: "બધી બુકિંગ જુઓ",
-          customer: "ગ્રાહક", service: "સેવા", date: "તારીખ", status: "સ્થિતિ",
-          noBookings: "હજુ કોઈ બુકિંગ વિનંતી નથી.", noListings: "તમે હજી કોઈ સેવા પ્રકાશિત કરી નથી.",
-          viewListings: "મારી લિસ્ટિંગ જુઓ", allWork: "તમારી પ્રકાશિત સેવાઓ",
-          incomeNote: "Completed બુકિંગની કુલ રકમ", workTip: "ગ્રાહકો તમને શોધી શકે તે માટે તમારી લિસ્ટિંગ સ્પષ્ટ અને અપડેટ રાખો."
+          eyebrow: "àªµàª°à«àª•àª¸à«àªªà«‡àª¸", title: "àª¤àª®àª¾àª°àª¾ àª•àª¾àª®àª¨à«€ àªàª• àª¨àªœàª°",
+          intro: "àª¤àª®àª¾àª°à«€ àª¸à«‡àªµàª¾àª“ àª®à«‡àª¨à«‡àªœ àª•àª°à«‹, àª—à«àª°àª¾àª¹àª•à«‹àª¨à«‡ àªœàªµàª¾àª¬ àª†àªªà«‹ àª…àª¨à«‡ àª•àª¾àª®àª¨à«€ àªªà«àª°àªµà«ƒàª¤à«àª¤àª¿ àªœà«àª“.",
+          listings: "àª®àª¾àª°à«€ àª²àª¿àª¸à«àªŸàª¿àª‚àª—", active: "àª¸àª•à«àª°àª¿àª¯ àª²àª¿àª¸à«àªŸàª¿àª‚àª—", pending: "àª¬àª¾àª•à«€ àªµàª¿àª¨àª‚àª¤à«€àª“",
+          completed: "àªªà«‚àª°à«àª£ àª¥àª¯à«‡àª² àª•àª¾àª®", earnings: "àªªà«‚àª°à«àª£ àª•àª¾àª®àª¨à«€ àª°àª•àª®",
+          quick: "àªàª¡àªªà«€ àª•àª¾àª®àª—à«€àª°à«€", add: "àª¨àªµà«€ àª¸à«‡àªµàª¾ àªªà«àª°àª•àª¾àª¶àª¿àª¤ àª•àª°à«‹",
+          addText: "àª—à«àª°àª¾àª¹àª•à«‹ àª®àª¾àªŸà«‡ àª¨àªµà«€ àª¸àª°à«àªµàª¿àª¸ àª²àª¿àª¸à«àªŸàª¿àª‚àª— àª¬àª¨àª¾àªµà«‹.",
+          manage: "àª®àª¾àª°à«€ àª²àª¿àª¸à«àªŸàª¿àª‚àª— àª®à«‡àª¨à«‡àªœ àª•àª°à«‹", manageText: "àª¤àª®àª¾àª°à«€ àª¸à«‡àªµàª¾àª“ àªàª¡àª¿àªŸ àª…àª¥àªµàª¾ àª¦à«‚àª° àª•àª°à«‹.",
+          requests: "àª¬à«àª•àª¿àª‚àª— àªµàª¿àª¨àª‚àª¤à«€àª“", requestsText: "àªµàª¿àª¨àª‚àª¤à«€àª“ àªœà«àª“ àª…àª¨à«‡ àª¤à«‡àª®àª¨à«€ àª¸à«àª¥àª¿àª¤àª¿ àª…àªªàª¡à«‡àªŸ àª•àª°à«‹.",
+          discover: "àª¸à«‡àªµàª¾àª“ àª¶à«‹àª§à«‹", discoverText: "ApanaSphere àªªàª° àª…àª¨à«àª¯ àª•àª¾àª® àª…àª¨à«‡ àª¸à«‡àªµàª¾àª“ àªœà«àª“.",
+          recent: "àª¤àª¾àªœà«‡àª¤àª°àª¨à«€ àª¬à«àª•àª¿àª‚àª— àªµàª¿àª¨àª‚àª¤à«€àª“", viewAll: "àª¬àª§à«€ àª¬à«àª•àª¿àª‚àª— àªœà«àª“",
+          customer: "àª—à«àª°àª¾àª¹àª•", service: "àª¸à«‡àªµàª¾", date: "àª¤àª¾àª°à«€àª–", status: "àª¸à«àª¥àª¿àª¤àª¿",
+          noBookings: "àª¹àªœà« àª•à«‹àªˆ àª¬à«àª•àª¿àª‚àª— àªµàª¿àª¨àª‚àª¤à«€ àª¨àª¥à«€.", noListings: "àª¤àª®à«‡ àª¹àªœà«€ àª•à«‹àªˆ àª¸à«‡àªµàª¾ àªªà«àª°àª•àª¾àª¶àª¿àª¤ àª•àª°à«€ àª¨àª¥à«€.",
+          viewListings: "àª®àª¾àª°à«€ àª²àª¿àª¸à«àªŸàª¿àª‚àª— àªœà«àª“", allWork: "àª¤àª®àª¾àª°à«€ àªªà«àª°àª•àª¾àª¶àª¿àª¤ àª¸à«‡àªµàª¾àª“",
+          incomeNote: "Completed àª¬à«àª•àª¿àª‚àª—àª¨à«€ àª•à«àª² àª°àª•àª®", workTip: "àª—à«àª°àª¾àª¹àª•à«‹ àª¤àª®àª¨à«‡ àª¶à«‹àª§à«€ àª¶àª•à«‡ àª¤à«‡ àª®àª¾àªŸà«‡ àª¤àª®àª¾àª°à«€ àª²àª¿àª¸à«àªŸàª¿àª‚àª— àª¸à«àªªàª·à«àªŸ àª…àª¨à«‡ àª…àªªàª¡à«‡àªŸ àª°àª¾àª–à«‹."
         }
       }[language] || {
         eyebrow: "WORKSPACE", title: "Your work at a glance",
@@ -2974,7 +3113,7 @@ function AuthScreen({ mode, setMode, form, setForm, error, onSubmit, role, onBac
                   <div key={item.id} style={{display:"grid", gridTemplateColumns:"minmax(0,1fr) auto", gap:12, alignItems:"center", padding:"13px 0", borderBottom:"1px solid var(--border, #e7ece9)"}}>
                     <div style={{minWidth:0}}>
                       <strong>{item.title || tx.service}</strong>
-                      <div style={{fontSize:13, opacity:.72, marginTop:4}}>{tx.customer}: {item.customer || "—"} · {item.createdAt ? new Date(item.createdAt).toLocaleDateString(language === "hi" ? "hi-IN" : language === "gu" ? "gu-IN" : "en-IN") : "—"}</div>
+                      <div style={{fontSize:13, opacity:.72, marginTop:4}}>{tx.customer}: {item.customer || "â€”"} Â· {item.createdAt ? new Date(item.createdAt).toLocaleDateString(language === "hi" ? "hi-IN" : language === "gu" ? "gu-IN" : "en-IN") : "â€”"}</div>
                     </div>
                     <span className="status-pill">{item.status || "Requested"}</span>
                   </div>
@@ -2998,7 +3137,7 @@ function AuthScreen({ mode, setMode, form, setForm, error, onSubmit, role, onBac
                     </div>
                     <div className="preview-copy">
                       <h3>{service.title}</h3>
-                      <p><MapPin size={13}/>{service.city || user.city || "—"}</p>
+                      <p><MapPin size={13}/>{service.city || user.city || "â€”"}</p>
                       <strong>{money(service.price)}</strong>
                     </div>
                   </article>
@@ -3191,7 +3330,7 @@ function AuthScreen({ mode, setMode, form, setForm, error, onSubmit, role, onBac
 
               <div className="preview-copy">
                 <h3>{service.title}</h3>
-                <p><MapPin size={13}/>{service.city} · {service.provider}</p>
+                <p><MapPin size={13}/>{service.city} Â· {service.provider}</p>
                 <strong>{money(service.price)} <small>{t("starting")}</small></strong>
                 <button className="subtle-button" onClick={() => onBook(service)}>
                   {t("requestService")} <ArrowRight size={14}/>
@@ -3336,66 +3475,66 @@ function Community({
       discover: "Discover people and services from your local community."
     },
     hi: {
-      intro: "आपके समुदाय के पल, विचार और अवसर।",
-      happening: "क्या चल रहा है",
-      photo: "फोटो",
-      more: "अन्य विकल्प",
-      edit: "पोस्ट एडिट करें",
-      showLikes: "लाइक की संख्या दिखाएँ",
-      hideLikes: "लाइक की संख्या छिपाएँ",
-      turnOnComments: "कमेंट चालू करें",
-      turnOffComments: "कमेंट बंद करें",
-      archive: "पोस्ट आर्काइव करें",
-      likesHidden: "लाइक छिपाए गए",
-      likes: "लाइक",
-      comments: "कमेंट",
-      like: "लाइक",
-      comment: "कमेंट",
-      commentsOff: "कमेंट बंद हैं",
-      share: "शेयर",
-      commentPlaceholder: "कमेंट लिखें...",
-      copied: "पोस्ट का लिंक सफलतापूर्वक कॉपी हो गया!",
-      shareError: "पोस्ट शेयर नहीं हो सकी। कृपया फिर से कोशिश करें।",
-      community: "ApanaSphere समुदाय",
-      guidelines: "समुदाय के नियम",
-      helpful: "इस जगह को उपयोगी बनाएँ।",
-      guidelineText: "उपयोगी अपडेट शेयर करें, दूसरे सदस्यों का सम्मान करें और सेवाओं की जानकारी स्पष्ट रखें।",
-      respectful: "सम्मानपूर्वक व्यवहार करें",
-      authentic: "असली काम शेयर करें",
-      protect: "निजी जानकारी सुरक्षित रखें",
-      connections: "छोटे संपर्क बड़े अवसर बनाते हैं।",
-      discover: "अपने स्थानीय समुदाय के लोगों और सेवाओं को खोजें।"
+      intro: "à¤†à¤ªà¤•à¥‡ à¤¸à¤®à¥à¤¦à¤¾à¤¯ à¤•à¥‡ à¤ªà¤², à¤µà¤¿à¤šà¤¾à¤° à¤”à¤° à¤…à¤µà¤¸à¤°à¥¤",
+      happening: "à¤•à¥à¤¯à¤¾ à¤šà¤² à¤°à¤¹à¤¾ à¤¹à¥ˆ",
+      photo: "à¤«à¥‹à¤Ÿà¥‹",
+      more: "à¤…à¤¨à¥à¤¯ à¤µà¤¿à¤•à¤²à¥à¤ª",
+      edit: "à¤ªà¥‹à¤¸à¥à¤Ÿ à¤à¤¡à¤¿à¤Ÿ à¤•à¤°à¥‡à¤‚",
+      showLikes: "à¤²à¤¾à¤‡à¤• à¤•à¥€ à¤¸à¤‚à¤–à¥à¤¯à¤¾ à¤¦à¤¿à¤–à¤¾à¤à¤",
+      hideLikes: "à¤²à¤¾à¤‡à¤• à¤•à¥€ à¤¸à¤‚à¤–à¥à¤¯à¤¾ à¤›à¤¿à¤ªà¤¾à¤à¤",
+      turnOnComments: "à¤•à¤®à¥‡à¤‚à¤Ÿ à¤šà¤¾à¤²à¥‚ à¤•à¤°à¥‡à¤‚",
+      turnOffComments: "à¤•à¤®à¥‡à¤‚à¤Ÿ à¤¬à¤‚à¤¦ à¤•à¤°à¥‡à¤‚",
+      archive: "à¤ªà¥‹à¤¸à¥à¤Ÿ à¤†à¤°à¥à¤•à¤¾à¤‡à¤µ à¤•à¤°à¥‡à¤‚",
+      likesHidden: "à¤²à¤¾à¤‡à¤• à¤›à¤¿à¤ªà¤¾à¤ à¤—à¤",
+      likes: "à¤²à¤¾à¤‡à¤•",
+      comments: "à¤•à¤®à¥‡à¤‚à¤Ÿ",
+      like: "à¤²à¤¾à¤‡à¤•",
+      comment: "à¤•à¤®à¥‡à¤‚à¤Ÿ",
+      commentsOff: "à¤•à¤®à¥‡à¤‚à¤Ÿ à¤¬à¤‚à¤¦ à¤¹à¥ˆà¤‚",
+      share: "à¤¶à¥‡à¤¯à¤°",
+      commentPlaceholder: "à¤•à¤®à¥‡à¤‚à¤Ÿ à¤²à¤¿à¤–à¥‡à¤‚...",
+      copied: "à¤ªà¥‹à¤¸à¥à¤Ÿ à¤•à¤¾ à¤²à¤¿à¤‚à¤• à¤¸à¤«à¤²à¤¤à¤¾à¤ªà¥‚à¤°à¥à¤µà¤• à¤•à¥‰à¤ªà¥€ à¤¹à¥‹ à¤—à¤¯à¤¾!",
+      shareError: "à¤ªà¥‹à¤¸à¥à¤Ÿ à¤¶à¥‡à¤¯à¤° à¤¨à¤¹à¥€à¤‚ à¤¹à¥‹ à¤¸à¤•à¥€à¥¤ à¤•à¥ƒà¤ªà¤¯à¤¾ à¤«à¤¿à¤° à¤¸à¥‡ à¤•à¥‹à¤¶à¤¿à¤¶ à¤•à¤°à¥‡à¤‚à¥¤",
+      community: "ApanaSphere à¤¸à¤®à¥à¤¦à¤¾à¤¯",
+      guidelines: "à¤¸à¤®à¥à¤¦à¤¾à¤¯ à¤•à¥‡ à¤¨à¤¿à¤¯à¤®",
+      helpful: "à¤‡à¤¸ à¤œà¤—à¤¹ à¤•à¥‹ à¤‰à¤ªà¤¯à¥‹à¤—à¥€ à¤¬à¤¨à¤¾à¤à¤à¥¤",
+      guidelineText: "à¤‰à¤ªà¤¯à¥‹à¤—à¥€ à¤…à¤ªà¤¡à¥‡à¤Ÿ à¤¶à¥‡à¤¯à¤° à¤•à¤°à¥‡à¤‚, à¤¦à¥‚à¤¸à¤°à¥‡ à¤¸à¤¦à¤¸à¥à¤¯à¥‹à¤‚ à¤•à¤¾ à¤¸à¤®à¥à¤®à¤¾à¤¨ à¤•à¤°à¥‡à¤‚ à¤”à¤° à¤¸à¥‡à¤µà¤¾à¤“à¤‚ à¤•à¥€ à¤œà¤¾à¤¨à¤•à¤¾à¤°à¥€ à¤¸à¥à¤ªà¤·à¥à¤Ÿ à¤°à¤–à¥‡à¤‚à¥¤",
+      respectful: "à¤¸à¤®à¥à¤®à¤¾à¤¨à¤ªà¥‚à¤°à¥à¤µà¤• à¤µà¥à¤¯à¤µà¤¹à¤¾à¤° à¤•à¤°à¥‡à¤‚",
+      authentic: "à¤…à¤¸à¤²à¥€ à¤•à¤¾à¤® à¤¶à¥‡à¤¯à¤° à¤•à¤°à¥‡à¤‚",
+      protect: "à¤¨à¤¿à¤œà¥€ à¤œà¤¾à¤¨à¤•à¤¾à¤°à¥€ à¤¸à¥à¤°à¤•à¥à¤·à¤¿à¤¤ à¤°à¤–à¥‡à¤‚",
+      connections: "à¤›à¥‹à¤Ÿà¥‡ à¤¸à¤‚à¤ªà¤°à¥à¤• à¤¬à¤¡à¤¼à¥‡ à¤…à¤µà¤¸à¤° à¤¬à¤¨à¤¾à¤¤à¥‡ à¤¹à¥ˆà¤‚à¥¤",
+      discover: "à¤…à¤ªà¤¨à¥‡ à¤¸à¥à¤¥à¤¾à¤¨à¥€à¤¯ à¤¸à¤®à¥à¤¦à¤¾à¤¯ à¤•à¥‡ à¤²à¥‹à¤—à¥‹à¤‚ à¤”à¤° à¤¸à¥‡à¤µà¤¾à¤“à¤‚ à¤•à¥‹ à¤–à¥‹à¤œà¥‡à¤‚à¥¤"
     },
     gu: {
-      intro: "તમારા સમુદાયની ક્ષણો, વિચારો અને તકો.",
-      happening: "શું ચાલી રહ્યું છે",
-      photo: "ફોટો",
-      more: "વધુ વિકલ્પો",
-      edit: "પોસ્ટ એડિટ કરો",
-      showLikes: "લાઇકની સંખ્યા બતાવો",
-      hideLikes: "લાઇકની સંખ્યા છુપાવો",
-      turnOnComments: "કમેન્ટ ચાલુ કરો",
-      turnOffComments: "કમેન્ટ બંધ કરો",
-      archive: "પોસ્ટ આર્કાઇવ કરો",
-      likesHidden: "લાઇક છુપાવ્યા છે",
-      likes: "લાઇક",
-      comments: "કમેન્ટ",
-      like: "લાઇક",
-      comment: "કમેન્ટ",
-      commentsOff: "કમેન્ટ બંધ છે",
-      share: "શેર",
-      commentPlaceholder: "કમેન્ટ લખો...",
-      copied: "પોસ્ટની લિંક સફળતાપૂર્વક કોપી થઈ!",
-      shareError: "પોસ્ટ શેર થઈ શકી નથી. ફરી પ્રયાસ કરો.",
-      community: "ApanaSphere સમુદાય",
-      guidelines: "સમુદાયના નિયમો",
-      helpful: "આ જગ્યાને ઉપયોગી બનાવો.",
-      guidelineText: "ઉપયોગી અપડેટ શેર કરો, બીજા સભ્યોનો આદર કરો અને સેવાઓની માહિતી સ્પષ્ટ રાખો.",
-      respectful: "આદરપૂર્વક વર્તો",
-      authentic: "અસલ કામ શેર કરો",
-      protect: "ખાનગી માહિતી સુરક્ષિત રાખો",
-      connections: "નાના સંપર્કો મોટી તકો બનાવે છે.",
-      discover: "તમારા સ્થાનિક સમુદાયના લોકો અને સેવાઓ શોધો."
+      intro: "àª¤àª®àª¾àª°àª¾ àª¸àª®à«àª¦àª¾àª¯àª¨à«€ àª•à«àª·àª£à«‹, àªµàª¿àªšàª¾àª°à«‹ àª…àª¨à«‡ àª¤àª•à«‹.",
+      happening: "àª¶à«àª‚ àªšàª¾àª²à«€ àª°àª¹à«àª¯à«àª‚ àª›à«‡",
+      photo: "àª«à«‹àªŸà«‹",
+      more: "àªµàª§à« àªµàª¿àª•àª²à«àªªà«‹",
+      edit: "àªªà«‹àª¸à«àªŸ àªàª¡àª¿àªŸ àª•àª°à«‹",
+      showLikes: "àª²àª¾àª‡àª•àª¨à«€ àª¸àª‚àª–à«àª¯àª¾ àª¬àª¤àª¾àªµà«‹",
+      hideLikes: "àª²àª¾àª‡àª•àª¨à«€ àª¸àª‚àª–à«àª¯àª¾ àª›à«àªªàª¾àªµà«‹",
+      turnOnComments: "àª•àª®à«‡àª¨à«àªŸ àªšàª¾àª²à« àª•àª°à«‹",
+      turnOffComments: "àª•àª®à«‡àª¨à«àªŸ àª¬àª‚àª§ àª•àª°à«‹",
+      archive: "àªªà«‹àª¸à«àªŸ àª†àª°à«àª•àª¾àª‡àªµ àª•àª°à«‹",
+      likesHidden: "àª²àª¾àª‡àª• àª›à«àªªàª¾àªµà«àª¯àª¾ àª›à«‡",
+      likes: "àª²àª¾àª‡àª•",
+      comments: "àª•àª®à«‡àª¨à«àªŸ",
+      like: "àª²àª¾àª‡àª•",
+      comment: "àª•àª®à«‡àª¨à«àªŸ",
+      commentsOff: "àª•àª®à«‡àª¨à«àªŸ àª¬àª‚àª§ àª›à«‡",
+      share: "àª¶à«‡àª°",
+      commentPlaceholder: "àª•àª®à«‡àª¨à«àªŸ àª²àª–à«‹...",
+      copied: "àªªà«‹àª¸à«àªŸàª¨à«€ àª²àª¿àª‚àª• àª¸àª«àª³àª¤àª¾àªªà«‚àª°à«àªµàª• àª•à«‹àªªà«€ àª¥àªˆ!",
+      shareError: "àªªà«‹àª¸à«àªŸ àª¶à«‡àª° àª¥àªˆ àª¶àª•à«€ àª¨àª¥à«€. àª«àª°à«€ àªªà«àª°àª¯àª¾àª¸ àª•àª°à«‹.",
+      community: "ApanaSphere àª¸àª®à«àª¦àª¾àª¯",
+      guidelines: "àª¸àª®à«àª¦àª¾àª¯àª¨àª¾ àª¨àª¿àª¯àª®à«‹",
+      helpful: "àª† àªœàª—à«àª¯àª¾àª¨à«‡ àª‰àªªàª¯à«‹àª—à«€ àª¬àª¨àª¾àªµà«‹.",
+      guidelineText: "àª‰àªªàª¯à«‹àª—à«€ àª…àªªàª¡à«‡àªŸ àª¶à«‡àª° àª•àª°à«‹, àª¬à«€àªœàª¾ àª¸àª­à«àª¯à«‹àª¨à«‹ àª†àª¦àª° àª•àª°à«‹ àª…àª¨à«‡ àª¸à«‡àªµàª¾àª“àª¨à«€ àª®àª¾àª¹àª¿àª¤à«€ àª¸à«àªªàª·à«àªŸ àª°àª¾àª–à«‹.",
+      respectful: "àª†àª¦àª°àªªà«‚àª°à«àªµàª• àªµàª°à«àª¤à«‹",
+      authentic: "àª…àª¸àª² àª•àª¾àª® àª¶à«‡àª° àª•àª°à«‹",
+      protect: "àª–àª¾àª¨àª—à«€ àª®àª¾àª¹àª¿àª¤à«€ àª¸à«àª°àª•à«àª·àª¿àª¤ àª°àª¾àª–à«‹",
+      connections: "àª¨àª¾àª¨àª¾ àª¸àª‚àªªàª°à«àª•à«‹ àª®à«‹àªŸà«€ àª¤àª•à«‹ àª¬àª¨àª¾àªµà«‡ àª›à«‡.",
+      discover: "àª¤àª®àª¾àª°àª¾ àª¸à«àª¥àª¾àª¨àª¿àª• àª¸àª®à«àª¦àª¾àª¯àª¨àª¾ àª²à«‹àª•à«‹ àª…àª¨à«‡ àª¸à«‡àªµàª¾àª“ àª¶à«‹àª§à«‹."
     }
   };
 
@@ -3482,15 +3621,15 @@ function Community({
                 type="search"
                 value={communitySearch}
                 onChange={event => setCommunitySearch(event.target.value)}
-                placeholder={translateCommunity("Search posts, people or places...", "पोस्ट, लोगों या जगहों को खोजें...", "પોસ્ટ, લોકો અથવા સ્થળો શોધો...")}
-                aria-label={translateCommunity("Search community posts", "कम्युनिटी पोस्ट खोजें", "કમ્યુનિટી પોસ્ટ શોધો")}
+                placeholder={translateCommunity("Search posts, people or places...", "à¤ªà¥‹à¤¸à¥à¤Ÿ, à¤²à¥‹à¤—à¥‹à¤‚ à¤¯à¤¾ à¤œà¤—à¤¹à¥‹à¤‚ à¤•à¥‹ à¤–à¥‹à¤œà¥‡à¤‚...", "àªªà«‹àª¸à«àªŸ, àª²à«‹àª•à«‹ àª…àª¥àªµàª¾ àª¸à«àª¥àª³à«‹ àª¶à«‹àª§à«‹...")}
+                aria-label={translateCommunity("Search community posts", "à¤•à¤®à¥à¤¯à¥à¤¨à¤¿à¤Ÿà¥€ à¤ªà¥‹à¤¸à¥à¤Ÿ à¤–à¥‹à¤œà¥‡à¤‚", "àª•àª®à«àª¯à«àª¨àª¿àªŸà«€ àªªà«‹àª¸à«àªŸ àª¶à«‹àª§à«‹")}
               />
               {communitySearch && (
                 <button
                   type="button"
                   className="community-search-clear"
                   onClick={() => setCommunitySearch("")}
-                  aria-label={translateCommunity("Clear search", "खोज हटाएं", "શોધ સાફ કરો")}
+                  aria-label={translateCommunity("Clear search", "à¤–à¥‹à¤œ à¤¹à¤Ÿà¤¾à¤à¤‚", "àª¶à«‹àª§ àª¸àª¾àª« àª•àª°à«‹")}
                 >
                   <X size={16}/>
                 </button>
@@ -3550,7 +3689,7 @@ function Community({
     {renderMemberAvatar(findPostAuthor(post), post.author)}
     <span className="community-author-copy">
       <strong>{post.author}</strong>
-      <small>{post.role} · {post.city || tx.community}</small>
+      <small>{post.role} Â· {post.city || tx.community}</small>
     </span>
   </button>
 
@@ -3580,14 +3719,14 @@ function Community({
           >
             {isFollowing
               ? language === "hi"
-                ? "फ़ॉलो कर रहे हैं"
+                ? "à¤«à¤¼à¥‰à¤²à¥‹ à¤•à¤° à¤°à¤¹à¥‡ à¤¹à¥ˆà¤‚"
                 : language === "gu"
-                ? "ફોલો કરી રહ્યા છો"
+                ? "àª«à«‹àª²à«‹ àª•àª°à«€ àª°àª¹à«àª¯àª¾ àª›à«‹"
                 : "Following"
               : language === "hi"
-              ? "फ़ॉलो करें"
+              ? "à¤«à¤¼à¥‰à¤²à¥‹ à¤•à¤°à¥‡à¤‚"
               : language === "gu"
-              ? "ફોલો કરો"
+              ? "àª«à«‹àª²à«‹ àª•àª°à«‹"
               : "Follow"}
           </button>
         )}
@@ -3604,13 +3743,13 @@ function Community({
                 )
               }
             >
-              <span>···</span>
+              <span>Â·Â·Â·</span>
             </button>
 
             {openPostMenu === post.id && (
               <div className="post-dropdown">
                 <button onClick={() => onEditPost(post)}>
-                  ✏️ {tx.edit}
+                  âœï¸ {tx.edit}
                 </button>
 
                 <button
@@ -3618,7 +3757,7 @@ function Community({
                     onTogglePostSetting(post.id, "hideLikes")
                   }
                 >
-                  ❤️ {post.hideLikes ? tx.showLikes : tx.hideLikes}
+                  â¤ï¸ {post.hideLikes ? tx.showLikes : tx.hideLikes}
                 </button>
 
                 <button
@@ -3626,13 +3765,13 @@ function Community({
                     onTogglePostSetting(post.id, "commentsDisabled")
                   }
                 >
-                  💬 {post.commentsDisabled
+                  ðŸ’¬ {post.commentsDisabled
                     ? tx.turnOnComments
                     : tx.turnOffComments}
                 </button>
 
                 <button onClick={() => onArchivePost(post.id)}>
-                  📦 {tx.archive}
+                  ðŸ“¦ {tx.archive}
                 </button>
               </div>
             )}
@@ -3753,9 +3892,9 @@ function Community({
         {visibleCommunityPosts.length === 0 && (
           <div className="community-search-empty">
             <Search size={25}/>
-            <strong>{translateCommunity("No matching posts", "कोई मिलती-जुलती पोस्ट नहीं मिली", "મેળ ખાતી પોસ્ટ મળી નથી")}</strong>
-            <p>{translateCommunity("Try another keyword or clear your search.", "दूसरा शब्द आज़माएं या खोज हटाएं।", "બીજો શબ્દ અજમાવો અથવા શોધ સાફ કરો.")}</p>
-            <button type="button" onClick={() => setCommunitySearch("")}>{translateCommunity("Clear search", "खोज हटाएं", "શોધ સાફ કરો")}</button>
+            <strong>{translateCommunity("No matching posts", "à¤•à¥‹à¤ˆ à¤®à¤¿à¤²à¤¤à¥€-à¤œà¥à¤²à¤¤à¥€ à¤ªà¥‹à¤¸à¥à¤Ÿ à¤¨à¤¹à¥€à¤‚ à¤®à¤¿à¤²à¥€", "àª®à«‡àª³ àª–àª¾àª¤à«€ àªªà«‹àª¸à«àªŸ àª®àª³à«€ àª¨àª¥à«€")}</strong>
+            <p>{translateCommunity("Try another keyword or clear your search.", "à¤¦à¥‚à¤¸à¤°à¤¾ à¤¶à¤¬à¥à¤¦ à¤†à¤œà¤¼à¤®à¤¾à¤à¤‚ à¤¯à¤¾ à¤–à¥‹à¤œ à¤¹à¤Ÿà¤¾à¤à¤‚à¥¤", "àª¬à«€àªœà«‹ àª¶àª¬à«àª¦ àª…àªœàª®àª¾àªµà«‹ àª…àª¥àªµàª¾ àª¶à«‹àª§ àª¸àª¾àª« àª•àª°à«‹.")}</p>
+            <button type="button" onClick={() => setCommunitySearch("")}>{translateCommunity("Clear search", "à¤–à¥‹à¤œ à¤¹à¤Ÿà¤¾à¤à¤‚", "àª¶à«‹àª§ àª¸àª¾àª« àª•àª°à«‹")}</button>
           </div>
         )}
       </div>
@@ -3832,52 +3971,52 @@ function ServicesPage({
       rating: "Rating"
     },
     hi: {
-      eyebrow: "APANASPHERE कार्य",
-      heading: "हर काम के लिए सही लोगों को खोजें।",
-      intro: "समुदाय द्वारा साझा किए गए स्थानीय पेशेवरों और सेवाओं को खोजें।",
-      add: "अपनी सेवा जोड़ें",
-      search: "सेवा, प्रदाता या शहर खोजें",
-      all: "सभी श्रेणियाँ",
-      home: "होम सेवाएँ",
-      digital: "डिजिटल सेवाएँ",
-      creative: "क्रिएटिव सेवाएँ",
-      professional: "प्रोफेशनल सेवाएँ",
-      found: "सेवाएँ मिलीं",
-      noResults: "कोई मिलती-जुलती सेवा नहीं मिली",
-      tryAgain: "दूसरा कीवर्ड या श्रेणी चुनें।",
-      available: "उपलब्ध",
-      description: "आपके क्षेत्र में पेशेवर सेवा उपलब्ध है।",
-      new: "नया",
-      service: "सेवा",
-      request: "अनुरोध करें",
-      per: "प्रति",
-      location: "स्थान",
-      provider: "सेवा प्रदाता",
-      rating: "रेटिंग"
+      eyebrow: "APANASPHERE à¤•à¤¾à¤°à¥à¤¯",
+      heading: "à¤¹à¤° à¤•à¤¾à¤® à¤•à¥‡ à¤²à¤¿à¤ à¤¸à¤¹à¥€ à¤²à¥‹à¤—à¥‹à¤‚ à¤•à¥‹ à¤–à¥‹à¤œà¥‡à¤‚à¥¤",
+      intro: "à¤¸à¤®à¥à¤¦à¤¾à¤¯ à¤¦à¥à¤µà¤¾à¤°à¤¾ à¤¸à¤¾à¤à¤¾ à¤•à¤¿à¤ à¤—à¤ à¤¸à¥à¤¥à¤¾à¤¨à¥€à¤¯ à¤ªà¥‡à¤¶à¥‡à¤µà¤°à¥‹à¤‚ à¤”à¤° à¤¸à¥‡à¤µà¤¾à¤“à¤‚ à¤•à¥‹ à¤–à¥‹à¤œà¥‡à¤‚à¥¤",
+      add: "à¤…à¤ªà¤¨à¥€ à¤¸à¥‡à¤µà¤¾ à¤œà¥‹à¤¡à¤¼à¥‡à¤‚",
+      search: "à¤¸à¥‡à¤µà¤¾, à¤ªà¥à¤°à¤¦à¤¾à¤¤à¤¾ à¤¯à¤¾ à¤¶à¤¹à¤° à¤–à¥‹à¤œà¥‡à¤‚",
+      all: "à¤¸à¤­à¥€ à¤¶à¥à¤°à¥‡à¤£à¤¿à¤¯à¤¾à¤",
+      home: "à¤¹à¥‹à¤® à¤¸à¥‡à¤µà¤¾à¤à¤",
+      digital: "à¤¡à¤¿à¤œà¤¿à¤Ÿà¤² à¤¸à¥‡à¤µà¤¾à¤à¤",
+      creative: "à¤•à¥à¤°à¤¿à¤à¤Ÿà¤¿à¤µ à¤¸à¥‡à¤µà¤¾à¤à¤",
+      professional: "à¤ªà¥à¤°à¥‹à¤«à¥‡à¤¶à¤¨à¤² à¤¸à¥‡à¤µà¤¾à¤à¤",
+      found: "à¤¸à¥‡à¤µà¤¾à¤à¤ à¤®à¤¿à¤²à¥€à¤‚",
+      noResults: "à¤•à¥‹à¤ˆ à¤®à¤¿à¤²à¤¤à¥€-à¤œà¥à¤²à¤¤à¥€ à¤¸à¥‡à¤µà¤¾ à¤¨à¤¹à¥€à¤‚ à¤®à¤¿à¤²à¥€",
+      tryAgain: "à¤¦à¥‚à¤¸à¤°à¤¾ à¤•à¥€à¤µà¤°à¥à¤¡ à¤¯à¤¾ à¤¶à¥à¤°à¥‡à¤£à¥€ à¤šà¥à¤¨à¥‡à¤‚à¥¤",
+      available: "à¤‰à¤ªà¤²à¤¬à¥à¤§",
+      description: "à¤†à¤ªà¤•à¥‡ à¤•à¥à¤·à¥‡à¤¤à¥à¤° à¤®à¥‡à¤‚ à¤ªà¥‡à¤¶à¥‡à¤µà¤° à¤¸à¥‡à¤µà¤¾ à¤‰à¤ªà¤²à¤¬à¥à¤§ à¤¹à¥ˆà¥¤",
+      new: "à¤¨à¤¯à¤¾",
+      service: "à¤¸à¥‡à¤µà¤¾",
+      request: "à¤…à¤¨à¥à¤°à¥‹à¤§ à¤•à¤°à¥‡à¤‚",
+      per: "à¤ªà¥à¤°à¤¤à¤¿",
+      location: "à¤¸à¥à¤¥à¤¾à¤¨",
+      provider: "à¤¸à¥‡à¤µà¤¾ à¤ªà¥à¤°à¤¦à¤¾à¤¤à¤¾",
+      rating: "à¤°à¥‡à¤Ÿà¤¿à¤‚à¤—"
     },
     gu: {
-      eyebrow: "APANASPHERE કાર્ય",
-      heading: "દરેક કામ માટે યોગ્ય લોકો શોધો.",
-      intro: "સમુદાય દ્વારા શેર કરાયેલા સ્થાનિક પ્રોફેશનલ્સ અને સેવાઓ શોધો.",
-      add: "તમારી સેવા ઉમેરો",
-      search: "સેવા, પ્રોવાઇડર અથવા શહેર શોધો",
-      all: "તમામ કેટેગરી",
-      home: "હોમ સેવાઓ",
-      digital: "ડિજિટલ સેવાઓ",
-      creative: "ક્રિએટિવ સેવાઓ",
-      professional: "પ્રોફેશનલ સેવાઓ",
-      found: "સેવાઓ મળી",
-      noResults: "મેળ ખાતી કોઈ સેવા મળી નથી",
-      tryAgain: "બીજો કીવર્ડ અથવા કેટેગરી પસંદ કરો.",
-      available: "ઉપલબ્ધ",
-      description: "તમારા વિસ્તારમાં પ્રોફેશનલ સેવા ઉપલબ્ધ છે.",
-      new: "નવું",
-      service: "સેવા",
-      request: "વિનંતી કરો",
-      per: "પ્રતિ",
-      location: "સ્થળ",
-      provider: "સેવા પ્રદાતા",
-      rating: "રેટિંગ"
+      eyebrow: "APANASPHERE àª•àª¾àª°à«àª¯",
+      heading: "àª¦àª°à«‡àª• àª•àª¾àª® àª®àª¾àªŸà«‡ àª¯à«‹àª—à«àª¯ àª²à«‹àª•à«‹ àª¶à«‹àª§à«‹.",
+      intro: "àª¸àª®à«àª¦àª¾àª¯ àª¦à«àªµàª¾àª°àª¾ àª¶à«‡àª° àª•àª°àª¾àª¯à«‡àª²àª¾ àª¸à«àª¥àª¾àª¨àª¿àª• àªªà«àª°à«‹àª«à«‡àª¶àª¨àª²à«àª¸ àª…àª¨à«‡ àª¸à«‡àªµàª¾àª“ àª¶à«‹àª§à«‹.",
+      add: "àª¤àª®àª¾àª°à«€ àª¸à«‡àªµàª¾ àª‰àª®à«‡àª°à«‹",
+      search: "àª¸à«‡àªµàª¾, àªªà«àª°à«‹àªµàª¾àª‡àª¡àª° àª…àª¥àªµàª¾ àª¶àª¹à«‡àª° àª¶à«‹àª§à«‹",
+      all: "àª¤àª®àª¾àª® àª•à«‡àªŸà«‡àª—àª°à«€",
+      home: "àª¹à«‹àª® àª¸à«‡àªµàª¾àª“",
+      digital: "àª¡àª¿àªœàª¿àªŸàª² àª¸à«‡àªµàª¾àª“",
+      creative: "àª•à«àª°àª¿àªàªŸàª¿àªµ àª¸à«‡àªµàª¾àª“",
+      professional: "àªªà«àª°à«‹àª«à«‡àª¶àª¨àª² àª¸à«‡àªµàª¾àª“",
+      found: "àª¸à«‡àªµàª¾àª“ àª®àª³à«€",
+      noResults: "àª®à«‡àª³ àª–àª¾àª¤à«€ àª•à«‹àªˆ àª¸à«‡àªµàª¾ àª®àª³à«€ àª¨àª¥à«€",
+      tryAgain: "àª¬à«€àªœà«‹ àª•à«€àªµàª°à«àª¡ àª…àª¥àªµàª¾ àª•à«‡àªŸà«‡àª—àª°à«€ àªªàª¸àª‚àª¦ àª•àª°à«‹.",
+      available: "àª‰àªªàª²àª¬à«àª§",
+      description: "àª¤àª®àª¾àª°àª¾ àªµàª¿àª¸à«àª¤àª¾àª°àª®àª¾àª‚ àªªà«àª°à«‹àª«à«‡àª¶àª¨àª² àª¸à«‡àªµàª¾ àª‰àªªàª²àª¬à«àª§ àª›à«‡.",
+      new: "àª¨àªµà«àª‚",
+      service: "àª¸à«‡àªµàª¾",
+      request: "àªµàª¿àª¨àª‚àª¤à«€ àª•àª°à«‹",
+      per: "àªªà«àª°àª¤àª¿",
+      location: "àª¸à«àª¥àª³",
+      provider: "àª¸à«‡àªµàª¾ àªªà«àª°àª¦àª¾àª¤àª¾",
+      rating: "àª°à«‡àªŸàª¿àª‚àª—"
     }
   };
 
@@ -4008,20 +4147,20 @@ function ServiceCard({ item, reviews = [], onBook, users = [], onOpenProfile = (
       per: "per"
     },
     hi: {
-      available: "उपलब्ध",
-      description: "आपके क्षेत्र में पेशेवर सेवा उपलब्ध है।",
-      new: "नया",
-      service: "सेवा",
-      request: "अनुरोध करें",
-      per: "प्रति"
+      available: "à¤‰à¤ªà¤²à¤¬à¥à¤§",
+      description: "à¤†à¤ªà¤•à¥‡ à¤•à¥à¤·à¥‡à¤¤à¥à¤° à¤®à¥‡à¤‚ à¤ªà¥‡à¤¶à¥‡à¤µà¤° à¤¸à¥‡à¤µà¤¾ à¤‰à¤ªà¤²à¤¬à¥à¤§ à¤¹à¥ˆà¥¤",
+      new: "à¤¨à¤¯à¤¾",
+      service: "à¤¸à¥‡à¤µà¤¾",
+      request: "à¤…à¤¨à¥à¤°à¥‹à¤§ à¤•à¤°à¥‡à¤‚",
+      per: "à¤ªà¥à¤°à¤¤à¤¿"
     },
     gu: {
-      available: "ઉપલબ્ધ",
-      description: "તમારા વિસ્તારમાં પ્રોફેશનલ સેવા ઉપલબ્ધ છે.",
-      new: "નવું",
-      service: "સેવા",
-      request: "વિનંતી કરો",
-      per: "પ્રતિ"
+      available: "àª‰àªªàª²àª¬à«àª§",
+      description: "àª¤àª®àª¾àª°àª¾ àªµàª¿àª¸à«àª¤àª¾àª°àª®àª¾àª‚ àªªà«àª°à«‹àª«à«‡àª¶àª¨àª² àª¸à«‡àªµàª¾ àª‰àªªàª²àª¬à«àª§ àª›à«‡.",
+      new: "àª¨àªµà«àª‚",
+      service: "àª¸à«‡àªµàª¾",
+      request: "àªµàª¿àª¨àª‚àª¤à«€ àª•àª°à«‹",
+      per: "àªªà«àª°àª¤àª¿"
     }
   };
 
@@ -4171,28 +4310,28 @@ function MyListings({ services, bookings = [], onAdd, onEdit, onRemove }) {
       create: "Create listing"
     },
     hi: {
-      eyebrow: "सेवा मॉड्यूल",
-      heading: "मेरी सेवा लिस्टिंग",
-      intro: "समुदाय के साथ साझा की गई अपनी सेवाओं को मैनेज करें।",
-      add: "सेवा जोड़ें",
-      active: "सक्रिय",
-      remove: "हटाएँ",
-      edit: "अपडेट",
-      empty: "अभी कोई लिस्टिंग नहीं है",
-      emptyText: "अनुरोध प्राप्त करने के लिए अपनी पहली सेवा प्रकाशित करें।",
-      create: "लिस्टिंग बनाएँ"
+      eyebrow: "à¤¸à¥‡à¤µà¤¾ à¤®à¥‰à¤¡à¥à¤¯à¥‚à¤²",
+      heading: "à¤®à¥‡à¤°à¥€ à¤¸à¥‡à¤µà¤¾ à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤—",
+      intro: "à¤¸à¤®à¥à¤¦à¤¾à¤¯ à¤•à¥‡ à¤¸à¤¾à¤¥ à¤¸à¤¾à¤à¤¾ à¤•à¥€ à¤—à¤ˆ à¤…à¤ªà¤¨à¥€ à¤¸à¥‡à¤µà¤¾à¤“à¤‚ à¤•à¥‹ à¤®à¥ˆà¤¨à¥‡à¤œ à¤•à¤°à¥‡à¤‚à¥¤",
+      add: "à¤¸à¥‡à¤µà¤¾ à¤œà¥‹à¤¡à¤¼à¥‡à¤‚",
+      active: "à¤¸à¤•à¥à¤°à¤¿à¤¯",
+      remove: "à¤¹à¤Ÿà¤¾à¤à¤",
+      edit: "à¤…à¤ªà¤¡à¥‡à¤Ÿ",
+      empty: "à¤…à¤­à¥€ à¤•à¥‹à¤ˆ à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤— à¤¨à¤¹à¥€à¤‚ à¤¹à¥ˆ",
+      emptyText: "à¤…à¤¨à¥à¤°à¥‹à¤§ à¤ªà¥à¤°à¤¾à¤ªà¥à¤¤ à¤•à¤°à¤¨à¥‡ à¤•à¥‡ à¤²à¤¿à¤ à¤…à¤ªà¤¨à¥€ à¤ªà¤¹à¤²à¥€ à¤¸à¥‡à¤µà¤¾ à¤ªà¥à¤°à¤•à¤¾à¤¶à¤¿à¤¤ à¤•à¤°à¥‡à¤‚à¥¤",
+      create: "à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤— à¤¬à¤¨à¤¾à¤à¤"
     },
     gu: {
-      eyebrow: "સેવા મોડ્યુલ",
-      heading: "મારી સેવા લિસ્ટિંગ",
-      intro: "સમુદાય સાથે શેર કરેલી તમારી સેવાઓ મેનેજ કરો.",
-      add: "સેવા ઉમેરો",
-      active: "સક્રિય",
-      remove: "દૂર કરો",
-      edit: "અપડેટ",
-      empty: "હજુ કોઈ લિસ્ટિંગ નથી",
-      emptyText: "વિનંતીઓ મેળવવા માટે તમારી પ્રથમ સેવા પ્રકાશિત કરો.",
-      create: "લિસ્ટિંગ બનાવો"
+      eyebrow: "àª¸à«‡àªµàª¾ àª®à«‹àª¡à«àª¯à«àª²",
+      heading: "àª®àª¾àª°à«€ àª¸à«‡àªµàª¾ àª²àª¿àª¸à«àªŸàª¿àª‚àª—",
+      intro: "àª¸àª®à«àª¦àª¾àª¯ àª¸àª¾àª¥à«‡ àª¶à«‡àª° àª•àª°à«‡àª²à«€ àª¤àª®àª¾àª°à«€ àª¸à«‡àªµàª¾àª“ àª®à«‡àª¨à«‡àªœ àª•àª°à«‹.",
+      add: "àª¸à«‡àªµàª¾ àª‰àª®à«‡àª°à«‹",
+      active: "àª¸àª•à«àª°àª¿àª¯",
+      remove: "àª¦à«‚àª° àª•àª°à«‹",
+      edit: "àª…àªªàª¡à«‡àªŸ",
+      empty: "àª¹àªœà« àª•à«‹àªˆ àª²àª¿àª¸à«àªŸàª¿àª‚àª— àª¨àª¥à«€",
+      emptyText: "àªµàª¿àª¨àª‚àª¤à«€àª“ àª®à«‡àª³àªµàªµàª¾ àª®àª¾àªŸà«‡ àª¤àª®àª¾àª°à«€ àªªà«àª°àª¥àª® àª¸à«‡àªµàª¾ àªªà«àª°àª•àª¾àª¶àª¿àª¤ àª•àª°à«‹.",
+      create: "àª²àª¿àª¸à«àªŸàª¿àª‚àª— àª¬àª¨àª¾àªµà«‹"
     }
   };
 
@@ -4224,7 +4363,7 @@ function MyListings({ services, bookings = [], onAdd, onEdit, onRemove }) {
 
               <div className="listing-copy">
                 <strong>{item.title}</strong>
-                <span>{item.category} · {item.city}</span>
+                <span>{item.category} Â· {item.city}</span>
               </div>
 
               <strong>{money(item.price)}</strong>
@@ -4235,10 +4374,10 @@ function MyListings({ services, bookings = [], onAdd, onEdit, onRemove }) {
                 const average = serviceReviews.length ? (serviceReviews.reduce((sum, booking) => sum + Number(booking.review.rating || 0), 0) / serviceReviews.length).toFixed(1) : null;
                 return (
                   <div style={{ gridColumn: "1 / -1", width: "100%", borderTop: "1px solid var(--border, #e5ece9)", paddingTop: 12, marginTop: 4 }}>
-                    <strong style={{ fontSize: 13 }}>★ {average || "—"} · {serviceReviews.length} {language === "hi" ? "रिव्यू" : language === "gu" ? "રિવ્યૂ" : "reviews"}</strong>
+                    <strong style={{ fontSize: 13 }}>â˜… {average || "â€”"} Â· {serviceReviews.length} {language === "hi" ? "à¤°à¤¿à¤µà¥à¤¯à¥‚" : language === "gu" ? "àª°àª¿àªµà«àª¯à«‚" : "reviews"}</strong>
                     {serviceReviews.map(booking => (
                       <div key={booking.id} style={{ marginTop: 9, padding: 10, borderRadius: 10, background: "var(--surface-soft, #f7faf8)" }}>
-                        <strong>{booking.review.customer || booking.customer}</strong> · {"★".repeat(Number(booking.review.rating || 0))}
+                        <strong>{booking.review.customer || booking.customer}</strong> Â· {"â˜…".repeat(Number(booking.review.rating || 0))}
                         <p style={{ margin: "5px 0 0", fontSize: 13 }}>{booking.review.description}</p>
                       </div>
                     ))}
@@ -4324,54 +4463,54 @@ function Bookings({ bookings = [], admin = false, provider = false, onUpdate = (
       noDescription: "No additional description available."
     },
     hi: {
-      eyebrow: "बुकिंग मैनेजमेंट",
-      heading: admin ? "सभी बुकिंग अनुरोध" : provider ? "ग्राहकों की बुकिंग" : "मेरी बुकिंग",
-      intro: admin ? "ApanaSphere की सभी बुकिंग मैनेज करें।" : provider ? "ग्राहकों के अनुरोध देखें और मैनेज करें।" : "अपनी सर्विस बुकिंग का स्टेटस देखें।",
-      all: "सभी", requested: "अनुरोधित", accepted: "स्वीकृत",
-      completed: "पूरी हुई", declined: "अस्वीकृत", cancelled: "रद्द",
-      total: "कुल बुकिंग", search: "सर्विस, प्रोवाइडर या बुकिंग ID खोजें...",
-      customer: "ग्राहक", provider: "प्रोवाइडर", location: "स्थान",
-      bookingId: "बुकिंग ID", date: "बुकिंग तारीख", price: "रकम",
-      status: "स्थिति", details: "बुकिंग विवरण", view: "विवरण देखें",
-      accept: "स्वीकार करें", decline: "अस्वीकार करें",
-      complete: "पूरी हुई मार्क करें", cancel: "अनुरोध रद्द करें",
-      close: "बंद करें", timeline: "बुकिंग टाइमलाइन",
-      description: "सर्विस विवरण", noResults: "कोई मिलती-जुलती बुकिंग नहीं मिली।",
-      empty: "अभी कोई बुकिंग नहीं है",
-      emptyText: "आपकी सर्विस बुकिंग यहाँ दिखाई देगी।",
-      requestedAt: "अनुरोध भेजा गया",
-      updatedAt: "स्थिति अपडेट हुई",
-      confirmCancel: "क्या आप यह बुकिंग अनुरोध रद्द करना चाहते हैं?",
-      cancelledMessage: "बुकिंग अनुरोध रद्द कर दिया गया।",
-      acceptMessage: "बुकिंग स्वीकार कर ली गई।",
-      declineMessage: "बुकिंग अस्वीकार कर दी गई।",
-      completeMessage: "बुकिंग पूरी हुई मार्क कर दी गई।",
-      noDescription: "कोई अतिरिक्त विवरण उपलब्ध नहीं है।"
+      eyebrow: "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤®à¥ˆà¤¨à¥‡à¤œà¤®à¥‡à¤‚à¤Ÿ",
+      heading: admin ? "à¤¸à¤­à¥€ à¤¬à¥à¤•à¤¿à¤‚à¤— à¤…à¤¨à¥à¤°à¥‹à¤§" : provider ? "à¤—à¥à¤°à¤¾à¤¹à¤•à¥‹à¤‚ à¤•à¥€ à¤¬à¥à¤•à¤¿à¤‚à¤—" : "à¤®à¥‡à¤°à¥€ à¤¬à¥à¤•à¤¿à¤‚à¤—",
+      intro: admin ? "ApanaSphere à¤•à¥€ à¤¸à¤­à¥€ à¤¬à¥à¤•à¤¿à¤‚à¤— à¤®à¥ˆà¤¨à¥‡à¤œ à¤•à¤°à¥‡à¤‚à¥¤" : provider ? "à¤—à¥à¤°à¤¾à¤¹à¤•à¥‹à¤‚ à¤•à¥‡ à¤…à¤¨à¥à¤°à¥‹à¤§ à¤¦à¥‡à¤–à¥‡à¤‚ à¤”à¤° à¤®à¥ˆà¤¨à¥‡à¤œ à¤•à¤°à¥‡à¤‚à¥¤" : "à¤…à¤ªà¤¨à¥€ à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤¬à¥à¤•à¤¿à¤‚à¤— à¤•à¤¾ à¤¸à¥à¤Ÿà¥‡à¤Ÿà¤¸ à¤¦à¥‡à¤–à¥‡à¤‚à¥¤",
+      all: "à¤¸à¤­à¥€", requested: "à¤…à¤¨à¥à¤°à¥‹à¤§à¤¿à¤¤", accepted: "à¤¸à¥à¤µà¥€à¤•à¥ƒà¤¤",
+      completed: "à¤ªà¥‚à¤°à¥€ à¤¹à¥à¤ˆ", declined: "à¤…à¤¸à¥à¤µà¥€à¤•à¥ƒà¤¤", cancelled: "à¤°à¤¦à¥à¤¦",
+      total: "à¤•à¥à¤² à¤¬à¥à¤•à¤¿à¤‚à¤—", search: "à¤¸à¤°à¥à¤µà¤¿à¤¸, à¤ªà¥à¤°à¥‹à¤µà¤¾à¤‡à¤¡à¤° à¤¯à¤¾ à¤¬à¥à¤•à¤¿à¤‚à¤— ID à¤–à¥‹à¤œà¥‡à¤‚...",
+      customer: "à¤—à¥à¤°à¤¾à¤¹à¤•", provider: "à¤ªà¥à¤°à¥‹à¤µà¤¾à¤‡à¤¡à¤°", location: "à¤¸à¥à¤¥à¤¾à¤¨",
+      bookingId: "à¤¬à¥à¤•à¤¿à¤‚à¤— ID", date: "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤¤à¤¾à¤°à¥€à¤–", price: "à¤°à¤•à¤®",
+      status: "à¤¸à¥à¤¥à¤¿à¤¤à¤¿", details: "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤µà¤¿à¤µà¤°à¤£", view: "à¤µà¤¿à¤µà¤°à¤£ à¤¦à¥‡à¤–à¥‡à¤‚",
+      accept: "à¤¸à¥à¤µà¥€à¤•à¤¾à¤° à¤•à¤°à¥‡à¤‚", decline: "à¤…à¤¸à¥à¤µà¥€à¤•à¤¾à¤° à¤•à¤°à¥‡à¤‚",
+      complete: "à¤ªà¥‚à¤°à¥€ à¤¹à¥à¤ˆ à¤®à¤¾à¤°à¥à¤• à¤•à¤°à¥‡à¤‚", cancel: "à¤…à¤¨à¥à¤°à¥‹à¤§ à¤°à¤¦à¥à¤¦ à¤•à¤°à¥‡à¤‚",
+      close: "à¤¬à¤‚à¤¦ à¤•à¤°à¥‡à¤‚", timeline: "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤Ÿà¤¾à¤‡à¤®à¤²à¤¾à¤‡à¤¨",
+      description: "à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤µà¤¿à¤µà¤°à¤£", noResults: "à¤•à¥‹à¤ˆ à¤®à¤¿à¤²à¤¤à¥€-à¤œà¥à¤²à¤¤à¥€ à¤¬à¥à¤•à¤¿à¤‚à¤— à¤¨à¤¹à¥€à¤‚ à¤®à¤¿à¤²à¥€à¥¤",
+      empty: "à¤…à¤­à¥€ à¤•à¥‹à¤ˆ à¤¬à¥à¤•à¤¿à¤‚à¤— à¤¨à¤¹à¥€à¤‚ à¤¹à¥ˆ",
+      emptyText: "à¤†à¤ªà¤•à¥€ à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤¬à¥à¤•à¤¿à¤‚à¤— à¤¯à¤¹à¤¾à¤ à¤¦à¤¿à¤–à¤¾à¤ˆ à¤¦à¥‡à¤—à¥€à¥¤",
+      requestedAt: "à¤…à¤¨à¥à¤°à¥‹à¤§ à¤­à¥‡à¤œà¤¾ à¤—à¤¯à¤¾",
+      updatedAt: "à¤¸à¥à¤¥à¤¿à¤¤à¤¿ à¤…à¤ªà¤¡à¥‡à¤Ÿ à¤¹à¥à¤ˆ",
+      confirmCancel: "à¤•à¥à¤¯à¤¾ à¤†à¤ª à¤¯à¤¹ à¤¬à¥à¤•à¤¿à¤‚à¤— à¤…à¤¨à¥à¤°à¥‹à¤§ à¤°à¤¦à¥à¤¦ à¤•à¤°à¤¨à¤¾ à¤šà¤¾à¤¹à¤¤à¥‡ à¤¹à¥ˆà¤‚?",
+      cancelledMessage: "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤…à¤¨à¥à¤°à¥‹à¤§ à¤°à¤¦à¥à¤¦ à¤•à¤° à¤¦à¤¿à¤¯à¤¾ à¤—à¤¯à¤¾à¥¤",
+      acceptMessage: "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤¸à¥à¤µà¥€à¤•à¤¾à¤° à¤•à¤° à¤²à¥€ à¤—à¤ˆà¥¤",
+      declineMessage: "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤…à¤¸à¥à¤µà¥€à¤•à¤¾à¤° à¤•à¤° à¤¦à¥€ à¤—à¤ˆà¥¤",
+      completeMessage: "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤ªà¥‚à¤°à¥€ à¤¹à¥à¤ˆ à¤®à¤¾à¤°à¥à¤• à¤•à¤° à¤¦à¥€ à¤—à¤ˆà¥¤",
+      noDescription: "à¤•à¥‹à¤ˆ à¤…à¤¤à¤¿à¤°à¤¿à¤•à¥à¤¤ à¤µà¤¿à¤µà¤°à¤£ à¤‰à¤ªà¤²à¤¬à¥à¤§ à¤¨à¤¹à¥€à¤‚ à¤¹à¥ˆà¥¤"
     },
     gu: {
-      eyebrow: "બુકિંગ મેનેજમેન્ટ",
-      heading: admin ? "તમામ બુકિંગ વિનંતીઓ" : provider ? "ગ્રાહક બુકિંગ" : "મારું બુકિંગ",
-      intro: admin ? "ApanaSphere ની તમામ બુકિંગ મેનેજ કરો." : provider ? "ગ્રાહકોની વિનંતીઓ તપાસો અને મેનેજ કરો." : "તમારી સર્વિસ બુકિંગની સ્થિતિ તપાસો.",
-      all: "બધા", requested: "વિનંતી કરેલ", accepted: "સ્વીકારેલ",
-      completed: "પૂર્ણ", declined: "નકારેલ", cancelled: "રદ",
-      total: "કુલ બુકિંગ", search: "સર્વિસ, પ્રોવાઇડર અથવા બુકિંગ ID શોધો...",
-      customer: "ગ્રાહક", provider: "પ્રોવાઇડર", location: "સ્થળ",
-      bookingId: "બુકિંગ ID", date: "બુકિંગ તારીખ", price: "રકમ",
-      status: "સ્થિતિ", details: "બુકિંગ વિગતો", view: "વિગતો જુઓ",
-      accept: "સ્વીકારો", decline: "નકારો", complete: "પૂર્ણ કરો",
-      cancel: "વિનંતી રદ કરો", close: "બંધ કરો",
-      timeline: "બુકિંગ ટાઇમલાઇન",
-      description: "સર્વિસ વિગતો", noResults: "કોઈ બુકિંગ મળ્યું નથી.",
-      empty: "હજુ કોઈ બુકિંગ નથી",
-      emptyText: "તમારી સર્વિસ બુકિંગ અહીં દેખાશે.",
-      requestedAt: "વિનંતી મોકલાઈ",
-      updatedAt: "સ્થિતિ અપડેટ થઈ",
-      confirmCancel: "શું તમે આ બુકિંગ વિનંતી રદ કરવા માંગો છો?",
-      cancelledMessage: "બુકિંગ વિનંતી રદ થઈ.",
-      acceptMessage: "બુકિંગ સ્વીકારાયું.",
-      declineMessage: "બુકિંગ નકારાયું.",
-      completeMessage: "બુકિંગ પૂર્ણ થયું.",
-      noDescription: "વધારાની કોઈ વિગતો ઉપલબ્ધ નથી."
+      eyebrow: "àª¬à«àª•àª¿àª‚àª— àª®à«‡àª¨à«‡àªœàª®à«‡àª¨à«àªŸ",
+      heading: admin ? "àª¤àª®àª¾àª® àª¬à«àª•àª¿àª‚àª— àªµàª¿àª¨àª‚àª¤à«€àª“" : provider ? "àª—à«àª°àª¾àª¹àª• àª¬à«àª•àª¿àª‚àª—" : "àª®àª¾àª°à«àª‚ àª¬à«àª•àª¿àª‚àª—",
+      intro: admin ? "ApanaSphere àª¨à«€ àª¤àª®àª¾àª® àª¬à«àª•àª¿àª‚àª— àª®à«‡àª¨à«‡àªœ àª•àª°à«‹." : provider ? "àª—à«àª°àª¾àª¹àª•à«‹àª¨à«€ àªµàª¿àª¨àª‚àª¤à«€àª“ àª¤àªªàª¾àª¸à«‹ àª…àª¨à«‡ àª®à«‡àª¨à«‡àªœ àª•àª°à«‹." : "àª¤àª®àª¾àª°à«€ àª¸àª°à«àªµàª¿àª¸ àª¬à«àª•àª¿àª‚àª—àª¨à«€ àª¸à«àª¥àª¿àª¤àª¿ àª¤àªªàª¾àª¸à«‹.",
+      all: "àª¬àª§àª¾", requested: "àªµàª¿àª¨àª‚àª¤à«€ àª•àª°à«‡àª²", accepted: "àª¸à«àªµà«€àª•àª¾àª°à«‡àª²",
+      completed: "àªªà«‚àª°à«àª£", declined: "àª¨àª•àª¾àª°à«‡àª²", cancelled: "àª°àª¦",
+      total: "àª•à«àª² àª¬à«àª•àª¿àª‚àª—", search: "àª¸àª°à«àªµàª¿àª¸, àªªà«àª°à«‹àªµàª¾àª‡àª¡àª° àª…àª¥àªµàª¾ àª¬à«àª•àª¿àª‚àª— ID àª¶à«‹àª§à«‹...",
+      customer: "àª—à«àª°àª¾àª¹àª•", provider: "àªªà«àª°à«‹àªµàª¾àª‡àª¡àª°", location: "àª¸à«àª¥àª³",
+      bookingId: "àª¬à«àª•àª¿àª‚àª— ID", date: "àª¬à«àª•àª¿àª‚àª— àª¤àª¾àª°à«€àª–", price: "àª°àª•àª®",
+      status: "àª¸à«àª¥àª¿àª¤àª¿", details: "àª¬à«àª•àª¿àª‚àª— àªµàª¿àª—àª¤à«‹", view: "àªµàª¿àª—àª¤à«‹ àªœà«àª“",
+      accept: "àª¸à«àªµà«€àª•àª¾àª°à«‹", decline: "àª¨àª•àª¾àª°à«‹", complete: "àªªà«‚àª°à«àª£ àª•àª°à«‹",
+      cancel: "àªµàª¿àª¨àª‚àª¤à«€ àª°àª¦ àª•àª°à«‹", close: "àª¬àª‚àª§ àª•àª°à«‹",
+      timeline: "àª¬à«àª•àª¿àª‚àª— àªŸàª¾àª‡àª®àª²àª¾àª‡àª¨",
+      description: "àª¸àª°à«àªµàª¿àª¸ àªµàª¿àª—àª¤à«‹", noResults: "àª•à«‹àªˆ àª¬à«àª•àª¿àª‚àª— àª®àª³à«àª¯à«àª‚ àª¨àª¥à«€.",
+      empty: "àª¹àªœà« àª•à«‹àªˆ àª¬à«àª•àª¿àª‚àª— àª¨àª¥à«€",
+      emptyText: "àª¤àª®àª¾àª°à«€ àª¸àª°à«àªµàª¿àª¸ àª¬à«àª•àª¿àª‚àª— àª…àª¹à«€àª‚ àª¦à«‡àª–àª¾àª¶à«‡.",
+      requestedAt: "àªµàª¿àª¨àª‚àª¤à«€ àª®à«‹àª•àª²àª¾àªˆ",
+      updatedAt: "àª¸à«àª¥àª¿àª¤àª¿ àª…àªªàª¡à«‡àªŸ àª¥àªˆ",
+      confirmCancel: "àª¶à«àª‚ àª¤àª®à«‡ àª† àª¬à«àª•àª¿àª‚àª— àªµàª¿àª¨àª‚àª¤à«€ àª°àª¦ àª•àª°àªµàª¾ àª®àª¾àª‚àª—à«‹ àª›à«‹?",
+      cancelledMessage: "àª¬à«àª•àª¿àª‚àª— àªµàª¿àª¨àª‚àª¤à«€ àª°àª¦ àª¥àªˆ.",
+      acceptMessage: "àª¬à«àª•àª¿àª‚àª— àª¸à«àªµà«€àª•àª¾àª°àª¾àª¯à«àª‚.",
+      declineMessage: "àª¬à«àª•àª¿àª‚àª— àª¨àª•àª¾àª°àª¾àª¯à«àª‚.",
+      completeMessage: "àª¬à«àª•àª¿àª‚àª— àªªà«‚àª°à«àª£ àª¥àª¯à«àª‚.",
+      noDescription: "àªµàª§àª¾àª°àª¾àª¨à«€ àª•à«‹àªˆ àªµàª¿àª—àª¤à«‹ àª‰àªªàª²àª¬à«àª§ àª¨àª¥à«€."
     }
   };
 
@@ -4392,9 +4531,9 @@ function Bookings({ bookings = [], admin = false, provider = false, onUpdate = (
   };
 
   const formatDate = value => {
-    if (!value) return "—";
+    if (!value) return "â€”";
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString(locale);
+    return Number.isNaN(date.getTime()) ? "â€”" : date.toLocaleString(locale);
   };
 
   const statusOptions = [
@@ -4568,7 +4707,7 @@ function Bookings({ bookings = [], admin = false, provider = false, onUpdate = (
                   <div className="admin-booking-details">
                     <span>
                       <b>{provider ? tx.customer : tx.provider}:</b>{" "}
-                      {provider ? item.customer || "—" : item.provider || "—"}
+                      {provider ? item.customer || "â€”" : item.provider || "â€”"}
                     </span>
 
                     {item.city && (
@@ -4629,8 +4768,8 @@ function Bookings({ bookings = [], admin = false, provider = false, onUpdate = (
                       }}
                     >
                       {item.review
-                        ? (language === "hi" ? "रिव्यू देखें" : language === "gu" ? "રિવ્યૂ જુઓ" : "View feedback")
-                        : (language === "hi" ? "फीडबैक दें ★" : language === "gu" ? "પ્રતિસાદ આપો ★" : "Give Feedback ★")}
+                        ? (language === "hi" ? "à¤°à¤¿à¤µà¥à¤¯à¥‚ à¤¦à¥‡à¤–à¥‡à¤‚" : language === "gu" ? "àª°àª¿àªµà«àª¯à«‚ àªœà«àª“" : "View feedback")
+                        : (language === "hi" ? "à¤«à¥€à¤¡à¤¬à¥ˆà¤• à¤¦à¥‡à¤‚ â˜…" : language === "gu" ? "àªªà«àª°àª¤àª¿àª¸àª¾àª¦ àª†àªªà«‹ â˜…" : "Give Feedback â˜…")}
                     </button>
                   )}
 
@@ -4741,7 +4880,7 @@ function Bookings({ bookings = [], admin = false, provider = false, onUpdate = (
               <div>
                 <small>{tx.customer}</small>
                 <strong style={{ display: "block" }}>
-                  {selectedBooking.customer || "—"}
+                  {selectedBooking.customer || "â€”"}
                 </strong>
                 <small>{selectedBooking.customerEmail || ""}</small>
               </div>
@@ -4749,7 +4888,7 @@ function Bookings({ bookings = [], admin = false, provider = false, onUpdate = (
               <div>
                 <small>{tx.provider}</small>
                 <strong style={{ display: "block" }}>
-                  {selectedBooking.provider || "—"}
+                  {selectedBooking.provider || "â€”"}
                 </strong>
                 <small>{selectedBooking.providerEmail || ""}</small>
               </div>
@@ -4757,7 +4896,7 @@ function Bookings({ bookings = [], admin = false, provider = false, onUpdate = (
               <div>
                 <small>{tx.location} / City</small>
                 <strong style={{ display: "block" }}>
-                  {selectedBooking.city || "—"}
+                  {selectedBooking.city || "â€”"}
                 </strong>
               </div>
 
@@ -4771,7 +4910,7 @@ function Bookings({ bookings = [], admin = false, provider = false, onUpdate = (
 
               <div>
                 <small>Customer contact</small>
-                <strong style={{ display: "block" }}>{selectedBooking.customerPhone || "—"}</strong>
+                <strong style={{ display: "block" }}>{selectedBooking.customerPhone || "â€”"}</strong>
               </div>
 
               <div>
@@ -4780,7 +4919,7 @@ function Bookings({ bookings = [], admin = false, provider = false, onUpdate = (
                   <a href={`https://www.google.com/maps?q=${selectedBooking.customerLatitude},${selectedBooking.customerLongitude}`} target="_blank" rel="noreferrer">Open customer location in Google Maps</a>
                 ) : selectedBooking.customerAddress ? (
                   <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([selectedBooking.customerAddress, selectedBooking.customerLandmark, selectedBooking.city].filter(Boolean).join(", "))}`} target="_blank" rel="noreferrer">Find address in Google Maps</a>
-                ) : <strong style={{ display: "block" }}>—</strong>}
+                ) : <strong style={{ display: "block" }}>â€”</strong>}
               </div>
 
               <div>
@@ -4800,23 +4939,23 @@ function Bookings({ bookings = [], admin = false, provider = false, onUpdate = (
 
             {getStatus(selectedBooking) === "Completed" && !admin && !provider && (
               <section style={{ padding: 16, border: "1px solid var(--border, #e5ece9)", borderRadius: 14, display: "grid", gap: 12 }}>
-                <h3 style={{ margin: 0 }}>{language === "hi" ? "रेटिंग और फीडबैक" : language === "gu" ? "રેટિંગ અને પ્રતિસાદ" : "Rate this service"}</h3>
+                <h3 style={{ margin: 0 }}>{language === "hi" ? "à¤°à¥‡à¤Ÿà¤¿à¤‚à¤— à¤”à¤° à¤«à¥€à¤¡à¤¬à¥ˆà¤•" : language === "gu" ? "àª°à«‡àªŸàª¿àª‚àª— àª…àª¨à«‡ àªªà«àª°àª¤àª¿àª¸àª¾àª¦" : "Rate this service"}</h3>
                 {selectedBooking.review ? (
                   <div>
-                    <strong style={{ color: "#d69b16", fontSize: 20 }}>{"★".repeat(Number(selectedBooking.review.rating || 0))}{"☆".repeat(5 - Number(selectedBooking.review.rating || 0))}</strong>
+                    <strong style={{ color: "#d69b16", fontSize: 20 }}>{"â˜…".repeat(Number(selectedBooking.review.rating || 0))}{"â˜†".repeat(5 - Number(selectedBooking.review.rating || 0))}</strong>
                     <p style={{ margin: "6px 0 0" }}>{selectedBooking.review.description}</p>
-                    <small style={{ color: "var(--muted, #758780)" }}>{language === "hi" ? "आपका रिव्यू सबमिट हो चुका है।" : language === "gu" ? "તમારો રિવ્યૂ સબમિટ થઈ ગયો છે." : "Your review has been submitted."}</small>
+                    <small style={{ color: "var(--muted, #758780)" }}>{language === "hi" ? "à¤†à¤ªà¤•à¤¾ à¤°à¤¿à¤µà¥à¤¯à¥‚ à¤¸à¤¬à¤®à¤¿à¤Ÿ à¤¹à¥‹ à¤šà¥à¤•à¤¾ à¤¹à¥ˆà¥¤" : language === "gu" ? "àª¤àª®àª¾àª°à«‹ àª°àª¿àªµà«àª¯à«‚ àª¸àª¬àª®àª¿àªŸ àª¥àªˆ àª—àª¯à«‹ àª›à«‡." : "Your review has been submitted."}</small>
                   </div>
                 ) : (
                   <>
                     <div style={{ display: "flex", gap: 7, alignItems: "center" }}>
                       {[1, 2, 3, 4, 5].map(value => (
-                        <button key={value} type="button" aria-label={`${value} stars`} onClick={() => setReviewRating(value)} style={{ border: 0, background: "transparent", color: value <= reviewRating ? "#d69b16" : "#aab4af", fontSize: 30, cursor: "pointer", padding: 2 }}>★</button>
+                        <button key={value} type="button" aria-label={`${value} stars`} onClick={() => setReviewRating(value)} style={{ border: 0, background: "transparent", color: value <= reviewRating ? "#d69b16" : "#aab4af", fontSize: 30, cursor: "pointer", padding: 2 }}>â˜…</button>
                       ))}
                     </div>
-                    <textarea value={reviewDescription} onChange={event => setReviewDescription(event.target.value)} maxLength={1000} rows={4} placeholder={language === "hi" ? "अपना अनुभव लिखें..." : language === "gu" ? "તમારો અનુભવ લખો..." : "Write your feedback about this service..."} style={{ width: "100%", boxSizing: "border-box", padding: 12, borderRadius: 10, border: "1px solid var(--border, #dce6e1)", background: "var(--surface, #fff)", color: "var(--text, #263b35)", font: "inherit", resize: "vertical" }} />
-                    <button type="button" className="primary-button" disabled={!reviewDescription.trim()} onClick={() => { onReview(selectedBooking.id, reviewRating, reviewDescription); setSelectedBooking(current => current ? { ...current, review: { rating: reviewRating, description: reviewDescription.trim(), customer: current.customer, hidden: false } } : current); }}>{language === "hi" ? "रिव्यू सबमिट करें" : language === "gu" ? "રિવ્યૂ સબમિટ કરો" : "Submit review"}</button>
-                    <small style={{ color: "var(--muted, #758780)" }}>{language === "hi" ? "एक बुकिंग पर केवल एक रिव्यू दिया जा सकता है।" : language === "gu" ? "એક બુકિંગ માટે માત્ર એક રિવ્યૂ આપી શકાય છે." : "One review is allowed per completed booking."}</small>
+                    <textarea value={reviewDescription} onChange={event => setReviewDescription(event.target.value)} maxLength={1000} rows={4} placeholder={language === "hi" ? "à¤…à¤ªà¤¨à¤¾ à¤…à¤¨à¥à¤­à¤µ à¤²à¤¿à¤–à¥‡à¤‚..." : language === "gu" ? "àª¤àª®àª¾àª°à«‹ àª…àª¨à«àª­àªµ àª²àª–à«‹..." : "Write your feedback about this service..."} style={{ width: "100%", boxSizing: "border-box", padding: 12, borderRadius: 10, border: "1px solid var(--border, #dce6e1)", background: "var(--surface, #fff)", color: "var(--text, #263b35)", font: "inherit", resize: "vertical" }} />
+                    <button type="button" className="primary-button" disabled={!reviewDescription.trim()} onClick={() => { onReview(selectedBooking.id, reviewRating, reviewDescription); setSelectedBooking(current => current ? { ...current, review: { rating: reviewRating, description: reviewDescription.trim(), customer: current.customer, hidden: false } } : current); }}>{language === "hi" ? "à¤°à¤¿à¤µà¥à¤¯à¥‚ à¤¸à¤¬à¤®à¤¿à¤Ÿ à¤•à¤°à¥‡à¤‚" : language === "gu" ? "àª°àª¿àªµà«àª¯à«‚ àª¸àª¬àª®àª¿àªŸ àª•àª°à«‹" : "Submit review"}</button>
+                    <small style={{ color: "var(--muted, #758780)" }}>{language === "hi" ? "à¤à¤• à¤¬à¥à¤•à¤¿à¤‚à¤— à¤ªà¤° à¤•à¥‡à¤µà¤² à¤à¤• à¤°à¤¿à¤µà¥à¤¯à¥‚ à¤¦à¤¿à¤¯à¤¾ à¤œà¤¾ à¤¸à¤•à¤¤à¤¾ à¤¹à¥ˆà¥¤" : language === "gu" ? "àªàª• àª¬à«àª•àª¿àª‚àª— àª®àª¾àªŸà«‡ àª®àª¾àª¤à«àª° àªàª• àª°àª¿àªµà«àª¯à«‚ àª†àªªà«€ àª¶àª•àª¾àª¯ àª›à«‡." : "One review is allowed per completed booking."}</small>
                   </>
                 )}
               </section>
@@ -4950,8 +5089,8 @@ function QuickBookingFeedback({ booking, language, onClose, onReview, initialRat
   const description = initialDescription;
   const labels = {
     en: { title: "Rate this service", intro: "Your booking is complete. Share your experience.", submitted: "Your feedback has already been submitted.", placeholder: "Write your feedback about this service...", submit: "Submit feedback", one: "Only one review is allowed per completed booking.", close: "Close" },
-    hi: { title: "रेटिंग और फीडबैक", intro: "आपकी बुकिंग पूरी हो गई है। अपना अनुभव साझा करें।", submitted: "आपका रिव्यू पहले से सबमिट है।", placeholder: "अपना अनुभव लिखें...", submit: "रिव्यू सबमिट करें", one: "एक बुकिंग पर केवल एक रिव्यू दिया जा सकता है।", close: "बंद करें" },
-    gu: { title: "રેટિંગ અને પ્રતિસાદ", intro: "તમારું બુકિંગ પૂર્ણ થયું છે. તમારો અનુભવ શેર કરો.", submitted: "તમારો રિવ્યૂ પહેલેથી સબમિટ થયો છે.", placeholder: "તમારો અનુભવ લખો...", submit: "રિવ્યૂ સબમિટ કરો", one: "એક બુકિંગ માટે માત્ર એક રિવ્યૂ આપી શકાય છે.", close: "બંધ કરો" }
+    hi: { title: "à¤°à¥‡à¤Ÿà¤¿à¤‚à¤— à¤”à¤° à¤«à¥€à¤¡à¤¬à¥ˆà¤•", intro: "à¤†à¤ªà¤•à¥€ à¤¬à¥à¤•à¤¿à¤‚à¤— à¤ªà¥‚à¤°à¥€ à¤¹à¥‹ à¤—à¤ˆ à¤¹à¥ˆà¥¤ à¤…à¤ªà¤¨à¤¾ à¤…à¤¨à¥à¤­à¤µ à¤¸à¤¾à¤à¤¾ à¤•à¤°à¥‡à¤‚à¥¤", submitted: "à¤†à¤ªà¤•à¤¾ à¤°à¤¿à¤µà¥à¤¯à¥‚ à¤ªà¤¹à¤²à¥‡ à¤¸à¥‡ à¤¸à¤¬à¤®à¤¿à¤Ÿ à¤¹à¥ˆà¥¤", placeholder: "à¤…à¤ªà¤¨à¤¾ à¤…à¤¨à¥à¤­à¤µ à¤²à¤¿à¤–à¥‡à¤‚...", submit: "à¤°à¤¿à¤µà¥à¤¯à¥‚ à¤¸à¤¬à¤®à¤¿à¤Ÿ à¤•à¤°à¥‡à¤‚", one: "à¤à¤• à¤¬à¥à¤•à¤¿à¤‚à¤— à¤ªà¤° à¤•à¥‡à¤µà¤² à¤à¤• à¤°à¤¿à¤µà¥à¤¯à¥‚ à¤¦à¤¿à¤¯à¤¾ à¤œà¤¾ à¤¸à¤•à¤¤à¤¾ à¤¹à¥ˆà¥¤", close: "à¤¬à¤‚à¤¦ à¤•à¤°à¥‡à¤‚" },
+    gu: { title: "àª°à«‡àªŸàª¿àª‚àª— àª…àª¨à«‡ àªªà«àª°àª¤àª¿àª¸àª¾àª¦", intro: "àª¤àª®àª¾àª°à«àª‚ àª¬à«àª•àª¿àª‚àª— àªªà«‚àª°à«àª£ àª¥àª¯à«àª‚ àª›à«‡. àª¤àª®àª¾àª°à«‹ àª…àª¨à«àª­àªµ àª¶à«‡àª° àª•àª°à«‹.", submitted: "àª¤àª®àª¾àª°à«‹ àª°àª¿àªµà«àª¯à«‚ àªªàª¹à«‡àª²à«‡àª¥à«€ àª¸àª¬àª®àª¿àªŸ àª¥àª¯à«‹ àª›à«‡.", placeholder: "àª¤àª®àª¾àª°à«‹ àª…àª¨à«àª­àªµ àª²àª–à«‹...", submit: "àª°àª¿àªµà«àª¯à«‚ àª¸àª¬àª®àª¿àªŸ àª•àª°à«‹", one: "àªàª• àª¬à«àª•àª¿àª‚àª— àª®àª¾àªŸà«‡ àª®àª¾àª¤à«àª° àªàª• àª°àª¿àªµà«àª¯à«‚ àª†àªªà«€ àª¶àª•àª¾àª¯ àª›à«‡.", close: "àª¬àª‚àª§ àª•àª°à«‹" }
   };
   const tx = labels[language] || labels.en;
   return (
@@ -4964,8 +5103,8 @@ function QuickBookingFeedback({ booking, language, onClose, onReview, initialRat
         {booking.review ? (
           <div>
             <strong style={{ color: "#d69b16", fontSize: 24 }}>
-              {"★".repeat(Number(booking.review.rating || 0))}
-              {"☆".repeat(5 - Number(booking.review.rating || 0))}
+              {"â˜…".repeat(Number(booking.review.rating || 0))}
+              {"â˜†".repeat(5 - Number(booking.review.rating || 0))}
             </strong>
             <p style={{ margin: "7px 0" }}>{booking.review.description}</p>
             <small style={{ color: "var(--muted, #758780)" }}>{tx.submitted}</small>
@@ -4974,7 +5113,7 @@ function QuickBookingFeedback({ booking, language, onClose, onReview, initialRat
           <>
             <div style={{ display: "flex", gap: 8, alignItems: "center" }} aria-label="Choose a star rating">
               {[1, 2, 3, 4, 5].map(value => (
-                <button key={value} type="button" aria-label={`${value} stars`} onClick={() => setRating(value)} style={{ border: 0, background: "transparent", color: value <= rating ? "#d69b16" : "#aab4af", fontSize: 34, cursor: "pointer", padding: 2 }}>★</button>
+                <button key={value} type="button" aria-label={`${value} stars`} onClick={() => setRating(value)} style={{ border: 0, background: "transparent", color: value <= rating ? "#d69b16" : "#aab4af", fontSize: 34, cursor: "pointer", padding: 2 }}>â˜…</button>
               ))}
             </div>
             <textarea value={description} onChange={event => setDescription(event.target.value)} maxLength={1000} rows={4} placeholder={tx.placeholder} style={{ width: "100%", boxSizing: "border-box", padding: 12, borderRadius: 10, border: "1px solid var(--border, #dce6e1)", background: "var(--surface, #fff)", color: "var(--text, #263b35)", font: "inherit", resize: "vertical" }} />
@@ -5016,9 +5155,9 @@ function PeopleSearch({ users = [], currentUser, onToggleFollow, onOpenProfile }
     <div className="page-stack people-search-page">
       <div className="section-heading">
         <div>
-          <span className="eyebrow">{tx("DISCOVER PEOPLE", "लोगों को खोजें", "લોકોને શોધો")}</span>
-          <h2>{tx("Find Users & Workers", "यूज़र और वर्कर खोजें", "યુઝર અને વર્કર શોધો")}</h2>
-          <p>{tx("Search people and follow their profiles.", "लोगों को खोजें और उनकी प्रोफ़ाइल फ़ॉलो करें।", "લોકોને શોધો અને તેમની પ્રોફાઇલ ફોલો કરો.")}</p>
+          <span className="eyebrow">{tx("DISCOVER PEOPLE", "à¤²à¥‹à¤—à¥‹à¤‚ à¤•à¥‹ à¤–à¥‹à¤œà¥‡à¤‚", "àª²à«‹àª•à«‹àª¨à«‡ àª¶à«‹àª§à«‹")}</span>
+          <h2>{tx("Find Users & Workers", "à¤¯à¥‚à¤œà¤¼à¤° à¤”à¤° à¤µà¤°à¥à¤•à¤° à¤–à¥‹à¤œà¥‡à¤‚", "àª¯à«àªàª° àª…àª¨à«‡ àªµàª°à«àª•àª° àª¶à«‹àª§à«‹")}</h2>
+          <p>{tx("Search people and follow their profiles.", "à¤²à¥‹à¤—à¥‹à¤‚ à¤•à¥‹ à¤–à¥‹à¤œà¥‡à¤‚ à¤”à¤° à¤‰à¤¨à¤•à¥€ à¤ªà¥à¤°à¥‹à¤«à¤¼à¤¾à¤‡à¤² à¤«à¤¼à¥‰à¤²à¥‹ à¤•à¤°à¥‡à¤‚à¥¤", "àª²à«‹àª•à«‹àª¨à«‡ àª¶à«‹àª§à«‹ àª…àª¨à«‡ àª¤à«‡àª®àª¨à«€ àªªà«àª°à«‹àª«àª¾àª‡àª² àª«à«‹àª²à«‹ àª•àª°à«‹.")}</p>
         </div>
       </div>
 
@@ -5028,7 +5167,7 @@ function PeopleSearch({ users = [], currentUser, onToggleFollow, onOpenProfile }
           type="search"
           value={query}
           onChange={event => setQuery(event.target.value)}
-          placeholder={tx("Search by name or city...", "नाम या शहर से खोजें...", "નામ અથવા શહેરથી શોધો...")}
+          placeholder={tx("Search by name or city...", "à¤¨à¤¾à¤® à¤¯à¤¾ à¤¶à¤¹à¤° à¤¸à¥‡ à¤–à¥‹à¤œà¥‡à¤‚...", "àª¨àª¾àª® àª…àª¥àªµàª¾ àª¶àª¹à«‡àª°àª¥à«€ àª¶à«‹àª§à«‹...")}
         />
       </label>
 
@@ -5037,19 +5176,19 @@ function PeopleSearch({ users = [], currentUser, onToggleFollow, onOpenProfile }
           className={filter === "all" ? "active" : ""}
           onClick={() => setFilter("all")}
         >
-          {tx("All", "सभी", "બધા")}
+          {tx("All", "à¤¸à¤­à¥€", "àª¬àª§àª¾")}
         </button>
         <button
           className={filter === "user" ? "active" : ""}
           onClick={() => setFilter("user")}
         >
-          {tx("Users", "यूज़र", "યુઝર્સ")}
+          {tx("Users", "à¤¯à¥‚à¤œà¤¼à¤°", "àª¯à«àªàª°à«àª¸")}
         </button>
         <button
           className={filter === "worker" ? "active" : ""}
           onClick={() => setFilter("worker")}
         >
-          {tx("Workers", "वर्कर्स", "વર્કર્સ")}
+          {tx("Workers", "à¤µà¤°à¥à¤•à¤°à¥à¤¸", "àªµàª°à«àª•àª°à«àª¸")}
         </button>
       </div>
 
@@ -5076,7 +5215,7 @@ function PeopleSearch({ users = [], currentUser, onToggleFollow, onOpenProfile }
 
                 <span className="people-search-info">
                   <strong>{name}</strong>
-                  <small>{isWorker ? tx("Worker", "वर्कर", "વર્કર") : tx("User", "यूज़र", "યુઝર")}{person.city ? ` · ${person.city}` : ""}</small>
+                  <small>{isWorker ? tx("Worker", "à¤µà¤°à¥à¤•à¤°", "àªµàª°à«àª•àª°") : tx("User", "à¤¯à¥‚à¤œà¤¼à¤°", "àª¯à«àªàª°")}{person.city ? ` Â· ${person.city}` : ""}</small>
                 </span>
               </button>
 
@@ -5084,7 +5223,7 @@ function PeopleSearch({ users = [], currentUser, onToggleFollow, onOpenProfile }
                 className={`people-follow-button ${isFollowing ? "following" : ""}`}
                 onClick={() => onToggleFollow(person.id)}
               >
-                {isFollowing ? tx("Following", "फ़ॉलो कर रहे हैं", "ફોલો કરી રહ્યા છો") : tx("Follow", "फ़ॉलो करें", "ફોલો કરો")}
+                {isFollowing ? tx("Following", "à¤«à¤¼à¥‰à¤²à¥‹ à¤•à¤° à¤°à¤¹à¥‡ à¤¹à¥ˆà¤‚", "àª«à«‹àª²à«‹ àª•àª°à«€ àª°àª¹à«àª¯àª¾ àª›à«‹") : tx("Follow", "à¤«à¤¼à¥‰à¤²à¥‹ à¤•à¤°à¥‡à¤‚", "àª«à«‹àª²à«‹ àª•àª°à«‹")}
               </button>
             </article>
           );
@@ -5093,8 +5232,8 @@ function PeopleSearch({ users = [], currentUser, onToggleFollow, onOpenProfile }
         {people.length === 0 && (
           <div className="notification-empty">
             <Search size={25} />
-            <strong>{tx("No people found", "कोई व्यक्ति नहीं मिला", "કોઈ વ્યક્તિ મળી નથી")}</strong>
-            <small>{tx("Try another name or select a different filter.", "कोई दूसरा नाम खोजें या अलग फ़िल्टर चुनें।", "બીજું નામ શોધો અથવા અલગ ફિલ્ટર પસંદ કરો.")}</small>
+            <strong>{tx("No people found", "à¤•à¥‹à¤ˆ à¤µà¥à¤¯à¤•à¥à¤¤à¤¿ à¤¨à¤¹à¥€à¤‚ à¤®à¤¿à¤²à¤¾", "àª•à«‹àªˆ àªµà«àª¯àª•à«àª¤àª¿ àª®àª³à«€ àª¨àª¥à«€")}</strong>
+            <small>{tx("Try another name or select a different filter.", "à¤•à¥‹à¤ˆ à¤¦à¥‚à¤¸à¤°à¤¾ à¤¨à¤¾à¤® à¤–à¥‹à¤œà¥‡à¤‚ à¤¯à¤¾ à¤…à¤²à¤— à¤«à¤¼à¤¿à¤²à¥à¤Ÿà¤° à¤šà¥à¤¨à¥‡à¤‚à¥¤", "àª¬à«€àªœà«àª‚ àª¨àª¾àª® àª¶à«‹àª§à«‹ àª…àª¥àªµàª¾ àª…àª²àª— àª«àª¿àª²à«àªŸàª° àªªàª¸àª‚àª¦ àª•àª°à«‹.")}</small>
           </div>
         )}
       </div>
@@ -5126,8 +5265,8 @@ function ProfilePage({
 
   const words = {
     en: ["Settings","Posts","Bookings","Admin","Work","User","Module","Followers","Following","Search","Follow","Follow back","Following","No people found.","No posts yet.","Back to profile"],
-    hi: ["सेटिंग्स","पोस्ट","बुकिंग","एडमिन","वर्क","यूज़र","मॉड्यूल","फॉलोअर्स","फॉलोइंग","खोजें","फॉलो करें","वापस फॉलो करें","फॉलोइंग","कोई यूज़र नहीं मिला।","अभी कोई पोस्ट नहीं है।","प्रोफाइल पर वापस"],
-    gu: ["સેટિંગ્સ","પોસ્ટ","બુકિંગ","એડમિન","વર્ક","યુઝર","મોડ્યુલ","ફોલોઅર્સ","ફોલોઇંગ","શોધો","ફોલો કરો","ફોલો બેક","ફોલોઇંગ","કોઈ સભ્ય મળ્યો નથી.","હજુ કોઈ પોસ્ટ નથી.","પ્રોફાઇલ પર પાછા"]
+    hi: ["à¤¸à¥‡à¤Ÿà¤¿à¤‚à¤—à¥à¤¸","à¤ªà¥‹à¤¸à¥à¤Ÿ","à¤¬à¥à¤•à¤¿à¤‚à¤—","à¤à¤¡à¤®à¤¿à¤¨","à¤µà¤°à¥à¤•","à¤¯à¥‚à¤œà¤¼à¤°","à¤®à¥‰à¤¡à¥à¤¯à¥‚à¤²","à¤«à¥‰à¤²à¥‹à¤…à¤°à¥à¤¸","à¤«à¥‰à¤²à¥‹à¤‡à¤‚à¤—","à¤–à¥‹à¤œà¥‡à¤‚","à¤«à¥‰à¤²à¥‹ à¤•à¤°à¥‡à¤‚","à¤µà¤¾à¤ªà¤¸ à¤«à¥‰à¤²à¥‹ à¤•à¤°à¥‡à¤‚","à¤«à¥‰à¤²à¥‹à¤‡à¤‚à¤—","à¤•à¥‹à¤ˆ à¤¯à¥‚à¤œà¤¼à¤° à¤¨à¤¹à¥€à¤‚ à¤®à¤¿à¤²à¤¾à¥¤","à¤…à¤­à¥€ à¤•à¥‹à¤ˆ à¤ªà¥‹à¤¸à¥à¤Ÿ à¤¨à¤¹à¥€à¤‚ à¤¹à¥ˆà¥¤","à¤ªà¥à¤°à¥‹à¤«à¤¾à¤‡à¤² à¤ªà¤° à¤µà¤¾à¤ªà¤¸"],
+    gu: ["àª¸à«‡àªŸàª¿àª‚àª—à«àª¸","àªªà«‹àª¸à«àªŸ","àª¬à«àª•àª¿àª‚àª—","àªàª¡àª®àª¿àª¨","àªµàª°à«àª•","àª¯à«àªàª°","àª®à«‹àª¡à«àª¯à«àª²","àª«à«‹àª²à«‹àª…àª°à«àª¸","àª«à«‹àª²à«‹àª‡àª‚àª—","àª¶à«‹àª§à«‹","àª«à«‹àª²à«‹ àª•àª°à«‹","àª«à«‹àª²à«‹ àª¬à«‡àª•","àª«à«‹àª²à«‹àª‡àª‚àª—","àª•à«‹àªˆ àª¸àª­à«àª¯ àª®àª³à«àª¯à«‹ àª¨àª¥à«€.","àª¹àªœà« àª•à«‹àªˆ àªªà«‹àª¸à«àªŸ àª¨àª¥à«€.","àªªà«àª°à«‹àª«àª¾àª‡àª² àªªàª° àªªàª¾àª›àª¾"]
   };
   const [settings, postLabel, bookingLabel, adminLabel, workLabel, userLabel, moduleLabel,
     followersLabel, followingLabel, searchLabel, followLabel, followBackLabel,
@@ -5151,8 +5290,8 @@ function ProfilePage({
 
   const postActionText = {
     en: { like: "Like", comment: "Comment", share: "Share", request: "Write a comment...", off: "Comments off", likes: "likes", copied: "Post link copied successfully!", shareError: "Unable to share this post. Please try again." },
-    hi: { like: "लाइक", comment: "कमेंट", share: "शेयर", request: "कमेंट लिखें...", off: "कमेंट बंद हैं", likes: "लाइक", copied: "पोस्ट का लिंक कॉपी हो गया!", shareError: "पोस्ट शेयर नहीं हो सकी। फिर कोशिश करें।" },
-    gu: { like: "લાઇક", comment: "કમેન્ટ", share: "શેર", request: "કમેન્ટ લખો...", off: "કમેન્ટ બંધ છે", likes: "લાઇક", copied: "પોસ્ટની લિંક કોપી થઈ ગઈ!", shareError: "પોસ્ટ શેર થઈ શકી નથી. ફરી પ્રયાસ કરો." }
+    hi: { like: "à¤²à¤¾à¤‡à¤•", comment: "à¤•à¤®à¥‡à¤‚à¤Ÿ", share: "à¤¶à¥‡à¤¯à¤°", request: "à¤•à¤®à¥‡à¤‚à¤Ÿ à¤²à¤¿à¤–à¥‡à¤‚...", off: "à¤•à¤®à¥‡à¤‚à¤Ÿ à¤¬à¤‚à¤¦ à¤¹à¥ˆà¤‚", likes: "à¤²à¤¾à¤‡à¤•", copied: "à¤ªà¥‹à¤¸à¥à¤Ÿ à¤•à¤¾ à¤²à¤¿à¤‚à¤• à¤•à¥‰à¤ªà¥€ à¤¹à¥‹ à¤—à¤¯à¤¾!", shareError: "à¤ªà¥‹à¤¸à¥à¤Ÿ à¤¶à¥‡à¤¯à¤° à¤¨à¤¹à¥€à¤‚ à¤¹à¥‹ à¤¸à¤•à¥€à¥¤ à¤«à¤¿à¤° à¤•à¥‹à¤¶à¤¿à¤¶ à¤•à¤°à¥‡à¤‚à¥¤" },
+    gu: { like: "àª²àª¾àª‡àª•", comment: "àª•àª®à«‡àª¨à«àªŸ", share: "àª¶à«‡àª°", request: "àª•àª®à«‡àª¨à«àªŸ àª²àª–à«‹...", off: "àª•àª®à«‡àª¨à«àªŸ àª¬àª‚àª§ àª›à«‡", likes: "àª²àª¾àª‡àª•", copied: "àªªà«‹àª¸à«àªŸàª¨à«€ àª²àª¿àª‚àª• àª•à«‹àªªà«€ àª¥àªˆ àª—àªˆ!", shareError: "àªªà«‹àª¸à«àªŸ àª¶à«‡àª° àª¥àªˆ àª¶àª•à«€ àª¨àª¥à«€. àª«àª°à«€ àªªà«àª°àª¯àª¾àª¸ àª•àª°à«‹." }
   };
   const postText = postActionText[language] || postActionText.en;
 
@@ -5203,7 +5342,7 @@ function ProfilePage({
             <div className="profile-follow-person" key={person.id}>
               <button type="button" className="profile-follow-person-main" onClick={() => { setSelectedProfileId(person.id); setActiveTab("posts"); setPeopleSearch(""); }}>
                 <Avatar person={person} />
-                <span><strong>{person.username || person.name || person.email}</strong><small>{person.name} · {roleLabel(person.role)}</small></span>
+                <span><strong>{person.username || person.name || person.email}</strong><small>{person.name} Â· {roleLabel(person.role)}</small></span>
               </button>
               <button type="button" className={`profile-follow-action ${follows ? "is-following" : ""}`} onClick={() => onToggleFollow(person.id)}>
                 {follows ? followingButtonLabel : followsMe ? followBackLabel : followLabel}
@@ -5223,7 +5362,7 @@ function ProfilePage({
         <Avatar person={profileUser} large />
         <div className="profile-main-identity">
           <h2>{profileUser.name}</h2>
-          <p>{roleLabel(profileUser.role)} · {profileUser.city || "Not added"}</p>
+          <p>{roleLabel(profileUser.role)} Â· {profileUser.city || "Not added"}</p>
           <span>{ownProfile ? profileUser.email : (profileUser.bio || profileUser.about || "")}</span>
         </div>
         {ownProfile ? (
@@ -5254,7 +5393,7 @@ function ProfilePage({
           <section className="profile-post-detail-page">
             <button type="button" className="profile-back-button" onClick={() => setSelectedPostId(null)}>
               <ArrowRight size={16} className="profile-back-arrow" />
-              {language === "hi" ? "पोस्ट्स पर वापस" : language === "gu" ? "પોસ્ટ્સ પર પાછા" : "Back to posts"}
+              {language === "hi" ? "à¤ªà¥‹à¤¸à¥à¤Ÿà¥à¤¸ à¤ªà¤° à¤µà¤¾à¤ªà¤¸" : language === "gu" ? "àªªà«‹àª¸à«àªŸà«àª¸ àªªàª° àªªàª¾àª›àª¾" : "Back to posts"}
             </button>
             <article className="profile-post-detail-card">
               <div className="profile-post-author-row">
@@ -5273,7 +5412,7 @@ function ProfilePage({
               {post.text && <p className="profile-social-post-text">{post.text}</p>}
               <div className="profile-post-meta">
                 <span>{post.hideLikes ? "Likes hidden" : `${post.likes || 0} ${postText.likes}`}</span>
-                <span>{(post.comments || []).length} {language === "hi" ? "कमेंट" : language === "gu" ? "કમેન્ટ" : "comments"}</span>
+                <span>{(post.comments || []).length} {language === "hi" ? "à¤•à¤®à¥‡à¤‚à¤Ÿ" : language === "gu" ? "àª•àª®à«‡àª¨à«àªŸ" : "comments"}</span>
               </div>
               <div className="post-actions profile-post-actions">
                 <button type="button" onClick={() => onLike(post.id)} className={post.liked ? "liked" : ""}>
@@ -5308,19 +5447,19 @@ function ProfilePage({
               <button type="button" className="profile-grid-tile"
                 onClick={() => { setOpenProfilePostMenu(null); setSelectedPostId(post.id); }} aria-label="Open post">
                 {post.images?.length ? <img src={post.images[0]} alt={post.text || "Community post"} /> : post.image ? <img src={post.image} alt={post.text || "Community post"} /> : <span className="profile-grid-text">{post.text || "ApanaSphere post"}</span>}
-                <span className="profile-grid-overlay"><Heart size={15} fill="currentColor" /> {post.hideLikes ? "—" : (post.likes || 0)} <MessageCircle size={15} /> {(post.comments || []).length}</span>
+                <span className="profile-grid-overlay"><Heart size={15} fill="currentColor" /> {post.hideLikes ? "â€”" : (post.likes || 0)} <MessageCircle size={15} /> {(post.comments || []).length}</span>
                 {post.images?.length > 1 && <span className="profile-grid-multiple"><Layers size={17}/></span>}
               </button>
               {ownProfile && (
                 <div className="profile-grid-menu-wrap">
                   <button type="button" className="profile-grid-more" aria-label="Post options" title="Post options"
-                    onClick={event => { event.stopPropagation(); setOpenProfilePostMenu(openProfilePostMenu === post.id ? null : post.id); }}>···</button>
+                    onClick={event => { event.stopPropagation(); setOpenProfilePostMenu(openProfilePostMenu === post.id ? null : post.id); }}>Â·Â·Â·</button>
                   {openProfilePostMenu === post.id && (
                     <div className="post-dropdown profile-grid-dropdown" onClick={event => event.stopPropagation()}>
-                      <button type="button" onClick={() => { setOpenProfilePostMenu(null); onEditPost(post); }}>✏️ {language === "hi" ? "पोस्ट एडिट करें" : language === "gu" ? "પોસ્ટ એડિટ કરો" : "Edit Post"}</button>
-                      <button type="button" onClick={() => { setOpenProfilePostMenu(null); onTogglePostSetting(post.id, "hideLikes"); }}>❤️ {post.hideLikes ? (language === "hi" ? "लाइक काउंट दिखाएँ" : language === "gu" ? "લાઇક કાઉન્ટ બતાવો" : "Show Like Count") : (language === "hi" ? "लाइक काउंट छिपाएँ" : language === "gu" ? "લાઇક કાઉન્ટ છુપાવો" : "Hide Like Count")}</button>
-                      <button type="button" onClick={() => { setOpenProfilePostMenu(null); onTogglePostSetting(post.id, "commentsDisabled"); }}>💬 {post.commentsDisabled ? (language === "hi" ? "कमेंट चालू करें" : language === "gu" ? "કમેન્ટ ચાલુ કરો" : "Turn On Comments") : (language === "hi" ? "कमेंट बंद करें" : language === "gu" ? "કમેન્ટ બંધ કરો" : "Turn Off Comments")}</button>
-                      <button type="button" onClick={() => { setOpenProfilePostMenu(null); onArchivePost(post.id); }}>📦 {language === "hi" ? "पोस्ट आर्काइव करें" : language === "gu" ? "પોસ્ટ આર્કાઇવ કરો" : "Archive Post"}</button>
+                      <button type="button" onClick={() => { setOpenProfilePostMenu(null); onEditPost(post); }}>âœï¸ {language === "hi" ? "à¤ªà¥‹à¤¸à¥à¤Ÿ à¤à¤¡à¤¿à¤Ÿ à¤•à¤°à¥‡à¤‚" : language === "gu" ? "àªªà«‹àª¸à«àªŸ àªàª¡àª¿àªŸ àª•àª°à«‹" : "Edit Post"}</button>
+                      <button type="button" onClick={() => { setOpenProfilePostMenu(null); onTogglePostSetting(post.id, "hideLikes"); }}>â¤ï¸ {post.hideLikes ? (language === "hi" ? "à¤²à¤¾à¤‡à¤• à¤•à¤¾à¤‰à¤‚à¤Ÿ à¤¦à¤¿à¤–à¤¾à¤à¤" : language === "gu" ? "àª²àª¾àª‡àª• àª•àª¾àª‰àª¨à«àªŸ àª¬àª¤àª¾àªµà«‹" : "Show Like Count") : (language === "hi" ? "à¤²à¤¾à¤‡à¤• à¤•à¤¾à¤‰à¤‚à¤Ÿ à¤›à¤¿à¤ªà¤¾à¤à¤" : language === "gu" ? "àª²àª¾àª‡àª• àª•àª¾àª‰àª¨à«àªŸ àª›à«àªªàª¾àªµà«‹" : "Hide Like Count")}</button>
+                      <button type="button" onClick={() => { setOpenProfilePostMenu(null); onTogglePostSetting(post.id, "commentsDisabled"); }}>ðŸ’¬ {post.commentsDisabled ? (language === "hi" ? "à¤•à¤®à¥‡à¤‚à¤Ÿ à¤šà¤¾à¤²à¥‚ à¤•à¤°à¥‡à¤‚" : language === "gu" ? "àª•àª®à«‡àª¨à«àªŸ àªšàª¾àª²à« àª•àª°à«‹" : "Turn On Comments") : (language === "hi" ? "à¤•à¤®à¥‡à¤‚à¤Ÿ à¤¬à¤‚à¤¦ à¤•à¤°à¥‡à¤‚" : language === "gu" ? "àª•àª®à«‡àª¨à«àªŸ àª¬àª‚àª§ àª•àª°à«‹" : "Turn Off Comments")}</button>
+                      <button type="button" onClick={() => { setOpenProfilePostMenu(null); onArchivePost(post.id); }}>ðŸ“¦ {language === "hi" ? "à¤ªà¥‹à¤¸à¥à¤Ÿ à¤†à¤°à¥à¤•à¤¾à¤‡à¤µ à¤•à¤°à¥‡à¤‚" : language === "gu" ? "àªªà«‹àª¸à«àªŸ àª†àª°à«àª•àª¾àª‡àªµ àª•àª°à«‹" : "Archive Post"}</button>
                     </div>
                   )}
                 </div>
@@ -5365,38 +5504,38 @@ function UserManagement({ users, onRole, onBlock }) {
       change: "Role updated successfully."
     },
     hi: {
-      heading: "यूज़र मैनेजमेंट",
-      intro: "सदस्यों को खोजें और उनका मॉड्यूल एक्सेस मैनेज करें।",
-      search: "नाम, ईमेल या शहर से खोजें...",
-      all: "सभी सदस्य",
-      user: "यूज़र",
-      worker: "वर्कर",
-      admin: "एडमिन",
-      member: "सदस्य",
-      email: "ईमेल",
-      city: "शहर",
-      role: "मॉड्यूल एक्सेस",
-      joined: "जुड़े",
-      noResults: "कोई सदस्य नहीं मिला।",
-      total: "कुल सदस्य",
-      change: "रोल अपडेट हो गया।"
+      heading: "à¤¯à¥‚à¤œà¤¼à¤° à¤®à¥ˆà¤¨à¥‡à¤œà¤®à¥‡à¤‚à¤Ÿ",
+      intro: "à¤¸à¤¦à¤¸à¥à¤¯à¥‹à¤‚ à¤•à¥‹ à¤–à¥‹à¤œà¥‡à¤‚ à¤”à¤° à¤‰à¤¨à¤•à¤¾ à¤®à¥‰à¤¡à¥à¤¯à¥‚à¤² à¤à¤•à¥à¤¸à¥‡à¤¸ à¤®à¥ˆà¤¨à¥‡à¤œ à¤•à¤°à¥‡à¤‚à¥¤",
+      search: "à¤¨à¤¾à¤®, à¤ˆà¤®à¥‡à¤² à¤¯à¤¾ à¤¶à¤¹à¤° à¤¸à¥‡ à¤–à¥‹à¤œà¥‡à¤‚...",
+      all: "à¤¸à¤­à¥€ à¤¸à¤¦à¤¸à¥à¤¯",
+      user: "à¤¯à¥‚à¤œà¤¼à¤°",
+      worker: "à¤µà¤°à¥à¤•à¤°",
+      admin: "à¤à¤¡à¤®à¤¿à¤¨",
+      member: "à¤¸à¤¦à¤¸à¥à¤¯",
+      email: "à¤ˆà¤®à¥‡à¤²",
+      city: "à¤¶à¤¹à¤°",
+      role: "à¤®à¥‰à¤¡à¥à¤¯à¥‚à¤² à¤à¤•à¥à¤¸à¥‡à¤¸",
+      joined: "à¤œà¥à¤¡à¤¼à¥‡",
+      noResults: "à¤•à¥‹à¤ˆ à¤¸à¤¦à¤¸à¥à¤¯ à¤¨à¤¹à¥€à¤‚ à¤®à¤¿à¤²à¤¾à¥¤",
+      total: "à¤•à¥à¤² à¤¸à¤¦à¤¸à¥à¤¯",
+      change: "à¤°à¥‹à¤² à¤…à¤ªà¤¡à¥‡à¤Ÿ à¤¹à¥‹ à¤—à¤¯à¤¾à¥¤"
     },
     gu: {
-      heading: "યુઝર મેનેજમેન્ટ",
-      intro: "સભ્યો શોધો અને તેમનો મોડ્યુલ ઍક્સેસ મેનેજ કરો.",
-      search: "નામ, ઈમેલ અથવા શહેરથી શોધો...",
-      all: "બધા સભ્યો",
-      user: "યુઝર",
-      worker: "વર્કર",
-      admin: "એડમિન",
-      member: "સભ્ય",
-      email: "ઈમેલ",
-      city: "શહેર",
-      role: "મોડ્યુલ ઍક્સેસ",
-      joined: "જોડાયા",
-      noResults: "કોઈ સભ્ય મળ્યો નથી.",
-      total: "કુલ સભ્યો",
-      change: "રોલ અપડેટ થયો."
+      heading: "àª¯à«àªàª° àª®à«‡àª¨à«‡àªœàª®à«‡àª¨à«àªŸ",
+      intro: "àª¸àª­à«àª¯à«‹ àª¶à«‹àª§à«‹ àª…àª¨à«‡ àª¤à«‡àª®àª¨à«‹ àª®à«‹àª¡à«àª¯à«àª² àªàª•à«àª¸à«‡àª¸ àª®à«‡àª¨à«‡àªœ àª•àª°à«‹.",
+      search: "àª¨àª¾àª®, àªˆàª®à«‡àª² àª…àª¥àªµàª¾ àª¶àª¹à«‡àª°àª¥à«€ àª¶à«‹àª§à«‹...",
+      all: "àª¬àª§àª¾ àª¸àª­à«àª¯à«‹",
+      user: "àª¯à«àªàª°",
+      worker: "àªµàª°à«àª•àª°",
+      admin: "àªàª¡àª®àª¿àª¨",
+      member: "àª¸àª­à«àª¯",
+      email: "àªˆàª®à«‡àª²",
+      city: "àª¶àª¹à«‡àª°",
+      role: "àª®à«‹àª¡à«àª¯à«àª² àªàª•à«àª¸à«‡àª¸",
+      joined: "àªœà«‹àª¡àª¾àª¯àª¾",
+      noResults: "àª•à«‹àªˆ àª¸àª­à«àª¯ àª®àª³à«àª¯à«‹ àª¨àª¥à«€.",
+      total: "àª•à«àª² àª¸àª­à«àª¯à«‹",
+      change: "àª°à«‹àª² àª…àªªàª¡à«‡àªŸ àª¥àª¯à«‹."
     }
   };
 
@@ -5504,7 +5643,7 @@ function UserManagement({ users, onRole, onBlock }) {
             </div>
 
             <span>{user.email}</span>
-            <span>{user.city || "—"}</span>
+            <span>{user.city || "â€”"}</span>
 
             <select
               value={user.role || "user"}
@@ -5517,9 +5656,9 @@ function UserManagement({ users, onRole, onBlock }) {
 
   const confirmed = window.confirm(
    language === "hi"
-  ? `क्या आप ${user.name} की भूमिका ${oldRole} से ${newRole} करना चाहते हैं?`
+  ? `à¤•à¥à¤¯à¤¾ à¤†à¤ª ${user.name} à¤•à¥€ à¤­à¥‚à¤®à¤¿à¤•à¤¾ ${oldRole} à¤¸à¥‡ ${newRole} à¤•à¤°à¤¨à¤¾ à¤šà¤¾à¤¹à¤¤à¥‡ à¤¹à¥ˆà¤‚?`
   : language === "gu"
-    ? `શું તમે ${user.name} નો રોલ ${oldRole} થી ${newRole} કરવા માંગો છો?`
+    ? `àª¶à«àª‚ àª¤àª®à«‡ ${user.name} àª¨à«‹ àª°à«‹àª² ${oldRole} àª¥à«€ ${newRole} àª•àª°àªµàª¾ àª®àª¾àª‚àª—à«‹ àª›à«‹?`
     : `Are you sure you want to change ${user.name}'s role from ${oldRole} to ${newRole}?`
   );
 
@@ -5543,9 +5682,9 @@ function UserManagement({ users, onRole, onBlock }) {
       if (
         window.confirm(
          language === "hi"
-  ? `क्या आप ${user.name} का अकाउंट ${user.blocked ? "अनब्लॉक" : "ब्लॉक"} करना चाहते हैं?`
+  ? `à¤•à¥à¤¯à¤¾ à¤†à¤ª ${user.name} à¤•à¤¾ à¤…à¤•à¤¾à¤‰à¤‚à¤Ÿ ${user.blocked ? "à¤…à¤¨à¤¬à¥à¤²à¥‰à¤•" : "à¤¬à¥à¤²à¥‰à¤•"} à¤•à¤°à¤¨à¤¾ à¤šà¤¾à¤¹à¤¤à¥‡ à¤¹à¥ˆà¤‚?`
   : language === "gu"
-    ? `શું તમે ${user.name} નું એકાઉન્ટ ${user.blocked ? "અનબ્લોક" : "બ્લોક"} કરવા માંગો છો?`
+    ? `àª¶à«àª‚ àª¤àª®à«‡ ${user.name} àª¨à«àª‚ àªàª•àª¾àª‰àª¨à«àªŸ ${user.blocked ? "àª…àª¨àª¬à«àª²à«‹àª•" : "àª¬à«àª²à«‹àª•"} àª•àª°àªµàª¾ àª®àª¾àª‚àª—à«‹ àª›à«‹?`
     : `Are you sure you want to ${action} ${user.name}'s account?`
         )
       ) {
@@ -5561,14 +5700,14 @@ function UserManagement({ users, onRole, onBlock }) {
   >
    {user.blocked
   ? language === "hi"
-    ? "अनब्लॉक"
+    ? "à¤…à¤¨à¤¬à¥à¤²à¥‰à¤•"
     : language === "gu"
-      ? "અનબ્લોક"
+      ? "àª…àª¨àª¬à«àª²à«‹àª•"
       : "Unblock"
   : language === "hi"
-    ? "ब्लॉक"
+    ? "à¤¬à¥à¤²à¥‰à¤•"
     : language === "gu"
-      ? "બ્લોક"
+      ? "àª¬à«àª²à«‹àª•"
       : "Block"}
   </button>
 )}
@@ -5582,7 +5721,7 @@ function UserManagement({ users, onRole, onBlock }) {
                         ? "gu-IN"
                         : "en-IN"
                   )
-                : "—"}
+                : "â€”"}
             </span>
           </div>
         ))}
@@ -5601,17 +5740,17 @@ function UserManagement({ users, onRole, onBlock }) {
         <div>
           <h2>
             {language === "hi"
-              ? "ब्लॉक किए गए यूज़र"
+              ? "à¤¬à¥à¤²à¥‰à¤• à¤•à¤¿à¤ à¤—à¤ à¤¯à¥‚à¤œà¤¼à¤°"
               : language === "gu"
-                ? "બ્લોક કરેલા યુઝર્સ"
+                ? "àª¬à«àª²à«‹àª• àª•àª°à«‡àª²àª¾ àª¯à«àªàª°à«àª¸"
                 : "Blocked Users"}
           </h2>
           <p>
             {users.filter(user => user.blocked && user.role !== "admin").length}{" "}
             {language === "hi"
-              ? "ब्लॉक किए गए अकाउंट"
+              ? "à¤¬à¥à¤²à¥‰à¤• à¤•à¤¿à¤ à¤—à¤ à¤…à¤•à¤¾à¤‰à¤‚à¤Ÿ"
               : language === "gu"
-                ? "બ્લોક કરેલા એકાઉન્ટ"
+                ? "àª¬à«àª²à«‹àª• àª•àª°à«‡àª²àª¾ àªàª•àª¾àª‰àª¨à«àªŸ"
                 : "blocked accounts"}
           </p>
         </div>
@@ -5628,12 +5767,12 @@ function UserManagement({ users, onRole, onBlock }) {
             </div>
 
             <span>{user.email}</span>
-            <span>{user.city || "—"}</span>
+            <span>{user.city || "â€”"}</span>
             <span>
               {language === "hi"
-                ? "ब्लॉक"
+                ? "à¤¬à¥à¤²à¥‰à¤•"
                 : language === "gu"
-                  ? "બ્લોક"
+                  ? "àª¬à«àª²à«‹àª•"
                   : "Blocked"}
             </span>
 
@@ -5642,9 +5781,9 @@ function UserManagement({ users, onRole, onBlock }) {
               onClick={() => {
                 if (window.confirm(
                   language === "hi"
-                    ? `क्या आप ${user.name} को अनब्लॉक करना चाहते हैं?`
+                    ? `à¤•à¥à¤¯à¤¾ à¤†à¤ª ${user.name} à¤•à¥‹ à¤…à¤¨à¤¬à¥à¤²à¥‰à¤• à¤•à¤°à¤¨à¤¾ à¤šà¤¾à¤¹à¤¤à¥‡ à¤¹à¥ˆà¤‚?`
                     : language === "gu"
-                      ? `શું તમે ${user.name} ને અનબ્લોક કરવા માંગો છો?`
+                      ? `àª¶à«àª‚ àª¤àª®à«‡ ${user.name} àª¨à«‡ àª…àª¨àª¬à«àª²à«‹àª• àª•àª°àªµàª¾ àª®àª¾àª‚àª—à«‹ àª›à«‹?`
                       : `Are you sure you want to unblock ${user.name}?`
                 )) {
                   onBlock(user.id, false);
@@ -5652,9 +5791,9 @@ function UserManagement({ users, onRole, onBlock }) {
               }}
             >
               {language === "hi"
-                ? "अनब्लॉक"
+                ? "à¤…à¤¨à¤¬à¥à¤²à¥‰à¤•"
                 : language === "gu"
-                  ? "અનબ્લોક"
+                  ? "àª…àª¨àª¬à«àª²à«‹àª•"
                   : "Unblock"}
             </button>
           </div>
@@ -5665,9 +5804,9 @@ function UserManagement({ users, onRole, onBlock }) {
             <Users size={25} />
             <p>
               {language === "hi"
-                ? "कोई ब्लॉक यूज़र नहीं मिला।"
+                ? "à¤•à¥‹à¤ˆ à¤¬à¥à¤²à¥‰à¤• à¤¯à¥‚à¤œà¤¼à¤° à¤¨à¤¹à¥€à¤‚ à¤®à¤¿à¤²à¤¾à¥¤"
                 : language === "gu"
-                  ? "કોઈ બ્લોક કરેલો યુઝર મળ્યો નથી."
+                  ? "àª•à«‹àªˆ àª¬à«àª²à«‹àª• àª•àª°à«‡àª²à«‹ àª¯à«àªàª° àª®àª³à«àª¯à«‹ àª¨àª¥à«€."
                   : "No blocked users found."}
             </p>
           </div>
@@ -5683,9 +5822,9 @@ function UserManagement({ users, onRole, onBlock }) {
 function AdminAnalytics({ users, services, posts, bookings }) {
   const { language } = useLanguage();
   const words = {
-    en: { heading: "Platform analytics", intro: "A live snapshot of activity across ApanaSphere.", members: "Total members", workers: "Service providers", listings: "Total listings", posts: "Community posts", bookings: "Total bookings", active: "Active listings", hidden: "Hidden listings", approved: "Completed bookings", pending: "Pending bookings", rejected: "Cancelled bookings", last7: "New members · last 7 days", noData: "No activity recorded", all: "All members", user: "Community users", admin: "Admins", worker: "Providers", bookingStatus: "Booking status", listingStatus: "Listing status" },
-    hi: { heading: "प्लेटफ़ॉर्म एनालिटिक्स", intro: "ApanaSphere की गतिविधियों की लाइव झलक।", members: "कुल सदस्य", workers: "सेवा प्रदाता", listings: "कुल लिस्टिंग", posts: "कम्युनिटी पोस्ट", bookings: "कुल बुकिंग", active: "सक्रिय लिस्टिंग", hidden: "छिपी लिस्टिंग", approved: "पूरी हुई बुकिंग", pending: "लंबित बुकिंग", rejected: "रद्द बुकिंग", last7: "पिछले 7 दिनों में नए सदस्य", noData: "अभी कोई गतिविधि दर्ज नहीं", all: "सभी सदस्य", user: "कम्युनिटी यूज़र", admin: "एडमिन", worker: "प्रदाता", bookingStatus: "बुकिंग स्थिति", listingStatus: "लिस्टिंग स्थिति" },
-    gu: { heading: "પ્લેટફોર્મ એનાલિટિક્સ", intro: "ApanaSphere પરની પ્રવૃત્તિઓની લાઇવ ઝલક.", members: "કુલ સભ્યો", workers: "સેવા પ્રદાતાઓ", listings: "કુલ લિસ્ટિંગ", posts: "કમ્યુનિટી પોસ્ટ", bookings: "કુલ બુકિંગ", active: "સક્રિય લિસ્ટિંગ", hidden: "છુપાવેલ લિસ્ટિંગ", approved: "પૂર્ણ બુકિંગ", pending: "બાકી બુકિંગ", rejected: "રદ બુકિંગ", last7: "છેલ્લા 7 દિવસમાં નવા સભ્યો", noData: "હજુ કોઈ પ્રવૃત્તિ નોંધાઈ નથી", all: "બધા સભ્યો", user: "કમ્યુનિટી યુઝર્સ", admin: "એડમિન", worker: "પ્રોવાઇડર્સ", bookingStatus: "બુકિંગ સ્થિતિ", listingStatus: "લિસ્ટિંગ સ્થિતિ" }
+    en: { heading: "Platform analytics", intro: "A live snapshot of activity across ApanaSphere.", members: "Total members", workers: "Service providers", listings: "Total listings", posts: "Community posts", bookings: "Total bookings", active: "Active listings", hidden: "Hidden listings", approved: "Completed bookings", pending: "Pending bookings", rejected: "Cancelled bookings", last7: "New members Â· last 7 days", noData: "No activity recorded", all: "All members", user: "Community users", admin: "Admins", worker: "Providers", bookingStatus: "Booking status", listingStatus: "Listing status" },
+    hi: { heading: "à¤ªà¥à¤²à¥‡à¤Ÿà¤«à¤¼à¥‰à¤°à¥à¤® à¤à¤¨à¤¾à¤²à¤¿à¤Ÿà¤¿à¤•à¥à¤¸", intro: "ApanaSphere à¤•à¥€ à¤—à¤¤à¤¿à¤µà¤¿à¤§à¤¿à¤¯à¥‹à¤‚ à¤•à¥€ à¤²à¤¾à¤‡à¤µ à¤à¤²à¤•à¥¤", members: "à¤•à¥à¤² à¤¸à¤¦à¤¸à¥à¤¯", workers: "à¤¸à¥‡à¤µà¤¾ à¤ªà¥à¤°à¤¦à¤¾à¤¤à¤¾", listings: "à¤•à¥à¤² à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤—", posts: "à¤•à¤®à¥à¤¯à¥à¤¨à¤¿à¤Ÿà¥€ à¤ªà¥‹à¤¸à¥à¤Ÿ", bookings: "à¤•à¥à¤² à¤¬à¥à¤•à¤¿à¤‚à¤—", active: "à¤¸à¤•à¥à¤°à¤¿à¤¯ à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤—", hidden: "à¤›à¤¿à¤ªà¥€ à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤—", approved: "à¤ªà¥‚à¤°à¥€ à¤¹à¥à¤ˆ à¤¬à¥à¤•à¤¿à¤‚à¤—", pending: "à¤²à¤‚à¤¬à¤¿à¤¤ à¤¬à¥à¤•à¤¿à¤‚à¤—", rejected: "à¤°à¤¦à¥à¤¦ à¤¬à¥à¤•à¤¿à¤‚à¤—", last7: "à¤ªà¤¿à¤›à¤²à¥‡ 7 à¤¦à¤¿à¤¨à¥‹à¤‚ à¤®à¥‡à¤‚ à¤¨à¤ à¤¸à¤¦à¤¸à¥à¤¯", noData: "à¤…à¤­à¥€ à¤•à¥‹à¤ˆ à¤—à¤¤à¤¿à¤µà¤¿à¤§à¤¿ à¤¦à¤°à¥à¤œ à¤¨à¤¹à¥€à¤‚", all: "à¤¸à¤­à¥€ à¤¸à¤¦à¤¸à¥à¤¯", user: "à¤•à¤®à¥à¤¯à¥à¤¨à¤¿à¤Ÿà¥€ à¤¯à¥‚à¤œà¤¼à¤°", admin: "à¤à¤¡à¤®à¤¿à¤¨", worker: "à¤ªà¥à¤°à¤¦à¤¾à¤¤à¤¾", bookingStatus: "à¤¬à¥à¤•à¤¿à¤‚à¤— à¤¸à¥à¤¥à¤¿à¤¤à¤¿", listingStatus: "à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤— à¤¸à¥à¤¥à¤¿à¤¤à¤¿" },
+    gu: { heading: "àªªà«àª²à«‡àªŸàª«à«‹àª°à«àª® àªàª¨àª¾àª²àª¿àªŸàª¿àª•à«àª¸", intro: "ApanaSphere àªªàª°àª¨à«€ àªªà«àª°àªµà«ƒàª¤à«àª¤àª¿àª“àª¨à«€ àª²àª¾àª‡àªµ àªàª²àª•.", members: "àª•à«àª² àª¸àª­à«àª¯à«‹", workers: "àª¸à«‡àªµàª¾ àªªà«àª°àª¦àª¾àª¤àª¾àª“", listings: "àª•à«àª² àª²àª¿àª¸à«àªŸàª¿àª‚àª—", posts: "àª•àª®à«àª¯à«àª¨àª¿àªŸà«€ àªªà«‹àª¸à«àªŸ", bookings: "àª•à«àª² àª¬à«àª•àª¿àª‚àª—", active: "àª¸àª•à«àª°àª¿àª¯ àª²àª¿àª¸à«àªŸàª¿àª‚àª—", hidden: "àª›à«àªªàª¾àªµà«‡àª² àª²àª¿àª¸à«àªŸàª¿àª‚àª—", approved: "àªªà«‚àª°à«àª£ àª¬à«àª•àª¿àª‚àª—", pending: "àª¬àª¾àª•à«€ àª¬à«àª•àª¿àª‚àª—", rejected: "àª°àª¦ àª¬à«àª•àª¿àª‚àª—", last7: "àª›à«‡àª²à«àª²àª¾ 7 àª¦àª¿àªµàª¸àª®àª¾àª‚ àª¨àªµàª¾ àª¸àª­à«àª¯à«‹", noData: "àª¹àªœà« àª•à«‹àªˆ àªªà«àª°àªµà«ƒàª¤à«àª¤àª¿ àª¨à«‹àª‚àª§àª¾àªˆ àª¨àª¥à«€", all: "àª¬àª§àª¾ àª¸àª­à«àª¯à«‹", user: "àª•àª®à«àª¯à«àª¨àª¿àªŸà«€ àª¯à«àªàª°à«àª¸", admin: "àªàª¡àª®àª¿àª¨", worker: "àªªà«àª°à«‹àªµàª¾àª‡àª¡àª°à«àª¸", bookingStatus: "àª¬à«àª•àª¿àª‚àª— àª¸à«àª¥àª¿àª¤àª¿", listingStatus: "àª²àª¿àª¸à«àªŸàª¿àª‚àª— àª¸à«àª¥àª¿àª¤àª¿" }
   };
   const tx = words[language] || words.en;
   const regularUsers = users.filter(x => x.role === "user").length;
@@ -5711,7 +5850,7 @@ function AdminAnalytics({ users, services, posts, bookings }) {
   });
   const maxDaily = Math.max(1, ...daily.map(x => x.count));
   const cards = [
-    { icon: Users, label: tx.members, value: users.length, note: `${regularUsers} ${tx.user} · ${admins} ${tx.admin}` },
+    { icon: Users, label: tx.members, value: users.length, note: `${regularUsers} ${tx.user} Â· ${admins} ${tx.admin}` },
     { icon: BriefcaseBusiness, label: tx.workers, value: providers, note: tx.worker },
     { icon: Layers, label: tx.listings, value: services.length, note: `${activeServices} ${tx.active}` },
     { icon: MessageCircle, label: tx.posts, value: posts.filter(x => !x.moderationRemoved).length, note: tx.all },
@@ -5769,20 +5908,20 @@ function AdminOverviewInsights({ users = [], services = [], bookings = [] }) {
       usersSuffix: "users", change: "Change"
     },
     hi: {
-      title: "प्लेटफ़ॉर्म ग्रोथ इनसाइट्स", intro: "रजिस्ट्रेशन, काम की श्रेणियों और शहर के अनुसार गतिविधि देखें।",
-      users: "कुल यूज़र", providers: "सेवा प्रदाता", services: "कुल सेवाएँ", bookings: "कुल बुकिंग",
-      monthly: "मासिक रजिस्ट्रेशन", categories: "सबसे लोकप्रिय काम की श्रेणियाँ", cities: "शहर के अनुसार यूज़र आँकड़े",
-      growth: "प्लेटफ़ॉर्म ग्रोथ रिपोर्ट", current: "इस महीने", previous: "पिछले महीने",
-      newUsers: "नए यूज़र", newServices: "नई सेवाएँ", newBookings: "नई बुकिंग", noData: "अभी डेटा उपलब्ध नहीं है",
-      usersSuffix: "यूज़र", change: "बदलाव"
+      title: "à¤ªà¥à¤²à¥‡à¤Ÿà¤«à¤¼à¥‰à¤°à¥à¤® à¤—à¥à¤°à¥‹à¤¥ à¤‡à¤¨à¤¸à¤¾à¤‡à¤Ÿà¥à¤¸", intro: "à¤°à¤œà¤¿à¤¸à¥à¤Ÿà¥à¤°à¥‡à¤¶à¤¨, à¤•à¤¾à¤® à¤•à¥€ à¤¶à¥à¤°à¥‡à¤£à¤¿à¤¯à¥‹à¤‚ à¤”à¤° à¤¶à¤¹à¤° à¤•à¥‡ à¤…à¤¨à¥à¤¸à¤¾à¤° à¤—à¤¤à¤¿à¤µà¤¿à¤§à¤¿ à¤¦à¥‡à¤–à¥‡à¤‚à¥¤",
+      users: "à¤•à¥à¤² à¤¯à¥‚à¤œà¤¼à¤°", providers: "à¤¸à¥‡à¤µà¤¾ à¤ªà¥à¤°à¤¦à¤¾à¤¤à¤¾", services: "à¤•à¥à¤² à¤¸à¥‡à¤µà¤¾à¤à¤", bookings: "à¤•à¥à¤² à¤¬à¥à¤•à¤¿à¤‚à¤—",
+      monthly: "à¤®à¤¾à¤¸à¤¿à¤• à¤°à¤œà¤¿à¤¸à¥à¤Ÿà¥à¤°à¥‡à¤¶à¤¨", categories: "à¤¸à¤¬à¤¸à¥‡ à¤²à¥‹à¤•à¤ªà¥à¤°à¤¿à¤¯ à¤•à¤¾à¤® à¤•à¥€ à¤¶à¥à¤°à¥‡à¤£à¤¿à¤¯à¤¾à¤", cities: "à¤¶à¤¹à¤° à¤•à¥‡ à¤…à¤¨à¥à¤¸à¤¾à¤° à¤¯à¥‚à¤œà¤¼à¤° à¤†à¤à¤•à¤¡à¤¼à¥‡",
+      growth: "à¤ªà¥à¤²à¥‡à¤Ÿà¤«à¤¼à¥‰à¤°à¥à¤® à¤—à¥à¤°à¥‹à¤¥ à¤°à¤¿à¤ªà¥‹à¤°à¥à¤Ÿ", current: "à¤‡à¤¸ à¤®à¤¹à¥€à¤¨à¥‡", previous: "à¤ªà¤¿à¤›à¤²à¥‡ à¤®à¤¹à¥€à¤¨à¥‡",
+      newUsers: "à¤¨à¤ à¤¯à¥‚à¤œà¤¼à¤°", newServices: "à¤¨à¤ˆ à¤¸à¥‡à¤µà¤¾à¤à¤", newBookings: "à¤¨à¤ˆ à¤¬à¥à¤•à¤¿à¤‚à¤—", noData: "à¤…à¤­à¥€ à¤¡à¥‡à¤Ÿà¤¾ à¤‰à¤ªà¤²à¤¬à¥à¤§ à¤¨à¤¹à¥€à¤‚ à¤¹à¥ˆ",
+      usersSuffix: "à¤¯à¥‚à¤œà¤¼à¤°", change: "à¤¬à¤¦à¤²à¤¾à¤µ"
     },
     gu: {
-      title: "પ્લેટફોર્મ ગ્રોથ ઇન્સાઇટ્સ", intro: "રજિસ્ટ્રેશન, કામની કેટેગરી અને શહેર પ્રમાણેની પ્રવૃત્તિ જુઓ.",
-      users: "કુલ યુઝર્સ", providers: "સેવા પ્રદાતાઓ", services: "કુલ સેવાઓ", bookings: "કુલ બુકિંગ",
-      monthly: "માસિક રજિસ્ટ્રેશન", categories: "સૌથી લોકપ્રિય કામની કેટેગરી", cities: "શહેર પ્રમાણે યુઝર આંકડા",
-      growth: "પ્લેટફોર્મ ગ્રોથ રિપોર્ટ", current: "આ મહિને", previous: "ગયા મહિને",
-      newUsers: "નવા યુઝર્સ", newServices: "નવી સેવાઓ", newBookings: "નવું બુકિંગ", noData: "હજુ ડેટા ઉપલબ્ધ નથી",
-      usersSuffix: "યુઝર્સ", change: "ફેરફાર"
+      title: "àªªà«àª²à«‡àªŸàª«à«‹àª°à«àª® àª—à«àª°à«‹àª¥ àª‡àª¨à«àª¸àª¾àª‡àªŸà«àª¸", intro: "àª°àªœàª¿àª¸à«àªŸà«àª°à«‡àª¶àª¨, àª•àª¾àª®àª¨à«€ àª•à«‡àªŸà«‡àª—àª°à«€ àª…àª¨à«‡ àª¶àª¹à«‡àª° àªªà«àª°àª®àª¾àª£à«‡àª¨à«€ àªªà«àª°àªµà«ƒàª¤à«àª¤àª¿ àªœà«àª“.",
+      users: "àª•à«àª² àª¯à«àªàª°à«àª¸", providers: "àª¸à«‡àªµàª¾ àªªà«àª°àª¦àª¾àª¤àª¾àª“", services: "àª•à«àª² àª¸à«‡àªµàª¾àª“", bookings: "àª•à«àª² àª¬à«àª•àª¿àª‚àª—",
+      monthly: "àª®àª¾àª¸àª¿àª• àª°àªœàª¿àª¸à«àªŸà«àª°à«‡àª¶àª¨", categories: "àª¸à«Œàª¥à«€ àª²à«‹àª•àªªà«àª°àª¿àª¯ àª•àª¾àª®àª¨à«€ àª•à«‡àªŸà«‡àª—àª°à«€", cities: "àª¶àª¹à«‡àª° àªªà«àª°àª®àª¾àª£à«‡ àª¯à«àªàª° àª†àª‚àª•àª¡àª¾",
+      growth: "àªªà«àª²à«‡àªŸàª«à«‹àª°à«àª® àª—à«àª°à«‹àª¥ àª°àª¿àªªà«‹àª°à«àªŸ", current: "àª† àª®àª¹àª¿àª¨à«‡", previous: "àª—àª¯àª¾ àª®àª¹àª¿àª¨à«‡",
+      newUsers: "àª¨àªµàª¾ àª¯à«àªàª°à«àª¸", newServices: "àª¨àªµà«€ àª¸à«‡àªµàª¾àª“", newBookings: "àª¨àªµà«àª‚ àª¬à«àª•àª¿àª‚àª—", noData: "àª¹àªœà« àª¡à«‡àªŸàª¾ àª‰àªªàª²àª¬à«àª§ àª¨àª¥à«€",
+      usersSuffix: "àª¯à«àªàª°à«àª¸", change: "àª«à«‡àª°àª«àª¾àª°"
     }
   };
   const tx = copy[language] || copy.en;
@@ -5903,7 +6042,7 @@ function AdminOverviewInsights({ users = [], services = [], bookings = [] }) {
               <strong style={{ fontSize: 13 }}>{item.label}</strong><span>{item.current}</span><span>{item.previous}</span><strong style={{ color: item.current >= item.previous ? "var(--green, #087f68)" : "#b45309" }}>{growthText(item.current, item.previous)}</strong>
             </div>
           ))}
-          <p style={{ ...muted, marginTop: 10 }}>* {language === "hi" ? "पिछले महीने कोई रिकॉर्ड नहीं था।" : language === "gu" ? "ગયા મહિને કોઈ રેકોર્ડ નહોતો." : "No records in the previous month."}</p>
+          <p style={{ ...muted, marginTop: 10 }}>* {language === "hi" ? "à¤ªà¤¿à¤›à¤²à¥‡ à¤®à¤¹à¥€à¤¨à¥‡ à¤•à¥‹à¤ˆ à¤°à¤¿à¤•à¥‰à¤°à¥à¤¡ à¤¨à¤¹à¥€à¤‚ à¤¥à¤¾à¥¤" : language === "gu" ? "àª—àª¯àª¾ àª®àª¹àª¿àª¨à«‡ àª•à«‹àªˆ àª°à«‡àª•à«‹àª°à«àª¡ àª¨àª¹à«‹àª¤à«‹." : "No records in the previous month."}</p>
         </section>
       </div>
     </section>
@@ -5945,26 +6084,26 @@ function ServiceModeration({ services = [], bookings = [], onModerateReview = ()
       active: "Active", hiddenLabel: "Hidden", pendingLabel: "Pending", rejectedLabel: "Rejected", confirmHide: "Hide this service listing?"
     },
     hi: {
-      eyebrow: "एडमिन मॉड्यूल", heading: "वर्क मॉडरेशन", intro: "मार्केटप्लेस की सेवाओं की समीक्षा और प्रबंधन करें।",
-      total: "कुल सेवाएँ", pending: "समीक्षा बाकी", approved: "स्वीकृत", rejected: "अस्वीकृत", hidden: "छिपी हुई",
-      listings: "सर्विस लिस्टिंग", reported: "रिपोर्ट की गई सेवाएँ", activity: "एक्टिविटी लॉग", search: "सेवा, प्रदाता, श्रेणी या शहर खोजें...",
-      all: "सभी सेवाएँ", allPending: "समीक्षा बाकी", allApproved: "स्वीकृत", allRejected: "अस्वीकृत", allHidden: "छिपी हुई",
-      service: "सेवा", provider: "प्रदाता", city: "शहर", price: "कीमत", status: "स्थिति", actions: "एक्शन",
-      view: "विवरण देखें", hide: "लिस्टिंग छिपाएँ", show: "लिस्टिंग दिखाएँ", approve: "स्वीकृत करें", reject: "अस्वीकृत करें", markReported: "रिपोर्ट चिह्नित करें", clearReport: "रिपोर्ट हटाएँ",
-      noServices: "आपकी खोज से कोई सेवा नहीं मिली।", noReported: "कोई रिपोर्ट की गई सेवा नहीं है।", noActivity: "अभी कोई मॉडरेशन गतिविधि नहीं है।",
-      details: "सेवा का विवरण", description: "विवरण", category: "श्रेणी", date: "बनाई गई", close: "बंद करें", reportedLabel: "रिपोर्ट की गई",
-      active: "सक्रिय", hiddenLabel: "छिपी हुई", pendingLabel: "लंबित", rejectedLabel: "अस्वीकृत", confirmHide: "क्या आप यह सेवा छिपाना चाहते हैं?"
+      eyebrow: "à¤à¤¡à¤®à¤¿à¤¨ à¤®à¥‰à¤¡à¥à¤¯à¥‚à¤²", heading: "à¤µà¤°à¥à¤• à¤®à¥‰à¤¡à¤°à¥‡à¤¶à¤¨", intro: "à¤®à¤¾à¤°à¥à¤•à¥‡à¤Ÿà¤ªà¥à¤²à¥‡à¤¸ à¤•à¥€ à¤¸à¥‡à¤µà¤¾à¤“à¤‚ à¤•à¥€ à¤¸à¤®à¥€à¤•à¥à¤·à¤¾ à¤”à¤° à¤ªà¥à¤°à¤¬à¤‚à¤§à¤¨ à¤•à¤°à¥‡à¤‚à¥¤",
+      total: "à¤•à¥à¤² à¤¸à¥‡à¤µà¤¾à¤à¤", pending: "à¤¸à¤®à¥€à¤•à¥à¤·à¤¾ à¤¬à¤¾à¤•à¥€", approved: "à¤¸à¥à¤µà¥€à¤•à¥ƒà¤¤", rejected: "à¤…à¤¸à¥à¤µà¥€à¤•à¥ƒà¤¤", hidden: "à¤›à¤¿à¤ªà¥€ à¤¹à¥à¤ˆ",
+      listings: "à¤¸à¤°à¥à¤µà¤¿à¤¸ à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤—", reported: "à¤°à¤¿à¤ªà¥‹à¤°à¥à¤Ÿ à¤•à¥€ à¤—à¤ˆ à¤¸à¥‡à¤µà¤¾à¤à¤", activity: "à¤à¤•à¥à¤Ÿà¤¿à¤µà¤¿à¤Ÿà¥€ à¤²à¥‰à¤—", search: "à¤¸à¥‡à¤µà¤¾, à¤ªà¥à¤°à¤¦à¤¾à¤¤à¤¾, à¤¶à¥à¤°à¥‡à¤£à¥€ à¤¯à¤¾ à¤¶à¤¹à¤° à¤–à¥‹à¤œà¥‡à¤‚...",
+      all: "à¤¸à¤­à¥€ à¤¸à¥‡à¤µà¤¾à¤à¤", allPending: "à¤¸à¤®à¥€à¤•à¥à¤·à¤¾ à¤¬à¤¾à¤•à¥€", allApproved: "à¤¸à¥à¤µà¥€à¤•à¥ƒà¤¤", allRejected: "à¤…à¤¸à¥à¤µà¥€à¤•à¥ƒà¤¤", allHidden: "à¤›à¤¿à¤ªà¥€ à¤¹à¥à¤ˆ",
+      service: "à¤¸à¥‡à¤µà¤¾", provider: "à¤ªà¥à¤°à¤¦à¤¾à¤¤à¤¾", city: "à¤¶à¤¹à¤°", price: "à¤•à¥€à¤®à¤¤", status: "à¤¸à¥à¤¥à¤¿à¤¤à¤¿", actions: "à¤à¤•à¥à¤¶à¤¨",
+      view: "à¤µà¤¿à¤µà¤°à¤£ à¤¦à¥‡à¤–à¥‡à¤‚", hide: "à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤— à¤›à¤¿à¤ªà¤¾à¤à¤", show: "à¤²à¤¿à¤¸à¥à¤Ÿà¤¿à¤‚à¤— à¤¦à¤¿à¤–à¤¾à¤à¤", approve: "à¤¸à¥à¤µà¥€à¤•à¥ƒà¤¤ à¤•à¤°à¥‡à¤‚", reject: "à¤…à¤¸à¥à¤µà¥€à¤•à¥ƒà¤¤ à¤•à¤°à¥‡à¤‚", markReported: "à¤°à¤¿à¤ªà¥‹à¤°à¥à¤Ÿ à¤šà¤¿à¤¹à¥à¤¨à¤¿à¤¤ à¤•à¤°à¥‡à¤‚", clearReport: "à¤°à¤¿à¤ªà¥‹à¤°à¥à¤Ÿ à¤¹à¤Ÿà¤¾à¤à¤",
+      noServices: "à¤†à¤ªà¤•à¥€ à¤–à¥‹à¤œ à¤¸à¥‡ à¤•à¥‹à¤ˆ à¤¸à¥‡à¤µà¤¾ à¤¨à¤¹à¥€à¤‚ à¤®à¤¿à¤²à¥€à¥¤", noReported: "à¤•à¥‹à¤ˆ à¤°à¤¿à¤ªà¥‹à¤°à¥à¤Ÿ à¤•à¥€ à¤—à¤ˆ à¤¸à¥‡à¤µà¤¾ à¤¨à¤¹à¥€à¤‚ à¤¹à¥ˆà¥¤", noActivity: "à¤…à¤­à¥€ à¤•à¥‹à¤ˆ à¤®à¥‰à¤¡à¤°à¥‡à¤¶à¤¨ à¤—à¤¤à¤¿à¤µà¤¿à¤§à¤¿ à¤¨à¤¹à¥€à¤‚ à¤¹à¥ˆà¥¤",
+      details: "à¤¸à¥‡à¤µà¤¾ à¤•à¤¾ à¤µà¤¿à¤µà¤°à¤£", description: "à¤µà¤¿à¤µà¤°à¤£", category: "à¤¶à¥à¤°à¥‡à¤£à¥€", date: "à¤¬à¤¨à¤¾à¤ˆ à¤—à¤ˆ", close: "à¤¬à¤‚à¤¦ à¤•à¤°à¥‡à¤‚", reportedLabel: "à¤°à¤¿à¤ªà¥‹à¤°à¥à¤Ÿ à¤•à¥€ à¤—à¤ˆ",
+      active: "à¤¸à¤•à¥à¤°à¤¿à¤¯", hiddenLabel: "à¤›à¤¿à¤ªà¥€ à¤¹à¥à¤ˆ", pendingLabel: "à¤²à¤‚à¤¬à¤¿à¤¤", rejectedLabel: "à¤…à¤¸à¥à¤µà¥€à¤•à¥ƒà¤¤", confirmHide: "à¤•à¥à¤¯à¤¾ à¤†à¤ª à¤¯à¤¹ à¤¸à¥‡à¤µà¤¾ à¤›à¤¿à¤ªà¤¾à¤¨à¤¾ à¤šà¤¾à¤¹à¤¤à¥‡ à¤¹à¥ˆà¤‚?"
     },
     gu: {
-      eyebrow: "એડમિન મોડ્યુલ", heading: "વર્ક મૉડરેશન", intro: "માર્કેટપ્લેસની સેવાઓની સમીક્ષા અને વ્યવસ્થાપન કરો.",
-      total: "કુલ સેવાઓ", pending: "સમીક્ષા બાકી", approved: "મંજૂર", rejected: "નકારેલ", hidden: "છુપાવેલ",
-      listings: "સર્વિસ લિસ્ટિંગ", reported: "રિપોર્ટ કરેલી સેવાઓ", activity: "એક્ટિવિટી લૉગ", search: "સેવા, પ્રોવાઇડર, કેટેગરી અથવા શહેર શોધો...",
-      all: "બધી સેવાઓ", allPending: "સમીક્ષા બાકી", allApproved: "મંજૂર", allRejected: "નકારેલ", allHidden: "છુપાવેલ",
-      service: "સેવા", provider: "પ્રોવાઇડર", city: "શહેર", price: "કિંમત", status: "સ્થિતિ", actions: "એક્શન",
-      view: "વિગતો જુઓ", hide: "લિસ્ટિંગ છુપાવો", show: "લિસ્ટિંગ બતાવો", approve: "મંજૂર કરો", reject: "નકારો", markReported: "રિપોર્ટ ચિહ્નિત કરો", clearReport: "રિપોર્ટ દૂર કરો",
-      noServices: "તમારી શોધ મુજબ કોઈ સેવા મળી નથી.", noReported: "કોઈ રિપોર્ટ કરેલી સેવા નથી.", noActivity: "હજુ કોઈ મૉડરેશન પ્રવૃત્તિ નથી.",
-      details: "સેવાની વિગતો", description: "વર્ણન", category: "કેટેગરી", date: "બનાવ્યાની તારીખ", close: "બંધ કરો", reportedLabel: "રિપોર્ટ કરેલ",
-      active: "સક્રિય", hiddenLabel: "છુપાવેલ", pendingLabel: "બાકી", rejectedLabel: "નકારેલ", confirmHide: "શું તમે આ સેવા છુપાવવા માંગો છો?"
+      eyebrow: "àªàª¡àª®àª¿àª¨ àª®à«‹àª¡à«àª¯à«àª²", heading: "àªµàª°à«àª• àª®à«‰àª¡àª°à«‡àª¶àª¨", intro: "àª®àª¾àª°à«àª•à«‡àªŸàªªà«àª²à«‡àª¸àª¨à«€ àª¸à«‡àªµàª¾àª“àª¨à«€ àª¸àª®à«€àª•à«àª·àª¾ àª…àª¨à«‡ àªµà«àª¯àªµàª¸à«àª¥àª¾àªªàª¨ àª•àª°à«‹.",
+      total: "àª•à«àª² àª¸à«‡àªµàª¾àª“", pending: "àª¸àª®à«€àª•à«àª·àª¾ àª¬àª¾àª•à«€", approved: "àª®àª‚àªœà«‚àª°", rejected: "àª¨àª•àª¾àª°à«‡àª²", hidden: "àª›à«àªªàª¾àªµà«‡àª²",
+      listings: "àª¸àª°à«àªµàª¿àª¸ àª²àª¿àª¸à«àªŸàª¿àª‚àª—", reported: "àª°àª¿àªªà«‹àª°à«àªŸ àª•àª°à«‡àª²à«€ àª¸à«‡àªµàª¾àª“", activity: "àªàª•à«àªŸàª¿àªµàª¿àªŸà«€ àª²à«‰àª—", search: "àª¸à«‡àªµàª¾, àªªà«àª°à«‹àªµàª¾àª‡àª¡àª°, àª•à«‡àªŸà«‡àª—àª°à«€ àª…àª¥àªµàª¾ àª¶àª¹à«‡àª° àª¶à«‹àª§à«‹...",
+      all: "àª¬àª§à«€ àª¸à«‡àªµàª¾àª“", allPending: "àª¸àª®à«€àª•à«àª·àª¾ àª¬àª¾àª•à«€", allApproved: "àª®àª‚àªœà«‚àª°", allRejected: "àª¨àª•àª¾àª°à«‡àª²", allHidden: "àª›à«àªªàª¾àªµà«‡àª²",
+      service: "àª¸à«‡àªµàª¾", provider: "àªªà«àª°à«‹àªµàª¾àª‡àª¡àª°", city: "àª¶àª¹à«‡àª°", price: "àª•àª¿àª‚àª®àª¤", status: "àª¸à«àª¥àª¿àª¤àª¿", actions: "àªàª•à«àª¶àª¨",
+      view: "àªµàª¿àª—àª¤à«‹ àªœà«àª“", hide: "àª²àª¿àª¸à«àªŸàª¿àª‚àª— àª›à«àªªàª¾àªµà«‹", show: "àª²àª¿àª¸à«àªŸàª¿àª‚àª— àª¬àª¤àª¾àªµà«‹", approve: "àª®àª‚àªœà«‚àª° àª•àª°à«‹", reject: "àª¨àª•àª¾àª°à«‹", markReported: "àª°àª¿àªªà«‹àª°à«àªŸ àªšàª¿àª¹à«àª¨àª¿àª¤ àª•àª°à«‹", clearReport: "àª°àª¿àªªà«‹àª°à«àªŸ àª¦à«‚àª° àª•àª°à«‹",
+      noServices: "àª¤àª®àª¾àª°à«€ àª¶à«‹àª§ àª®à«àªœàª¬ àª•à«‹àªˆ àª¸à«‡àªµàª¾ àª®àª³à«€ àª¨àª¥à«€.", noReported: "àª•à«‹àªˆ àª°àª¿àªªà«‹àª°à«àªŸ àª•àª°à«‡àª²à«€ àª¸à«‡àªµàª¾ àª¨àª¥à«€.", noActivity: "àª¹àªœà« àª•à«‹àªˆ àª®à«‰àª¡àª°à«‡àª¶àª¨ àªªà«àª°àªµà«ƒàª¤à«àª¤àª¿ àª¨àª¥à«€.",
+      details: "àª¸à«‡àªµàª¾àª¨à«€ àªµàª¿àª—àª¤à«‹", description: "àªµàª°à«àª£àª¨", category: "àª•à«‡àªŸà«‡àª—àª°à«€", date: "àª¬àª¨àª¾àªµà«àª¯àª¾àª¨à«€ àª¤àª¾àª°à«€àª–", close: "àª¬àª‚àª§ àª•àª°à«‹", reportedLabel: "àª°àª¿àªªà«‹àª°à«àªŸ àª•àª°à«‡àª²",
+      active: "àª¸àª•à«àª°àª¿àª¯", hiddenLabel: "àª›à«àªªàª¾àªµà«‡àª²", pendingLabel: "àª¬àª¾àª•à«€", rejectedLabel: "àª¨àª•àª¾àª°à«‡àª²", confirmHide: "àª¶à«àª‚ àª¤àª®à«‡ àª† àª¸à«‡àªµàª¾ àª›à«àªªàª¾àªµàªµàª¾ àª®àª¾àª‚àª—à«‹ àª›à«‹?"
     }
   };
   const tx = words[language] || words.en;
@@ -5993,7 +6132,7 @@ function ServiceModeration({ services = [], bookings = [], onModerateReview = ()
       id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
       message,
       service: service?.title || "Service listing",
-      provider: service?.provider || "—",
+      provider: service?.provider || "â€”",
       createdAt: new Date().toISOString()
     }, ...prev].slice(0, 100));
   }
@@ -6038,7 +6177,7 @@ function ServiceModeration({ services = [], bookings = [], onModerateReview = ()
         <button type="button" style={pillStyle(activeTab === "listings")} onClick={() => setActiveTab("listings")}>{tx.listings}</button>
         <button type="button" style={pillStyle(activeTab === "reported")} onClick={() => { setActiveTab("reported"); setStatusFilter("all"); }}>{tx.reported} ({services.filter(isReported).length})</button>
         <button type="button" style={pillStyle(activeTab === "activity")} onClick={() => setActiveTab("activity")}>{tx.activity} ({activity.length})</button>
-        <button type="button" style={pillStyle(activeTab === "reviews")} onClick={() => setActiveTab("reviews")}>{language === "hi" ? "रिव्यू" : language === "gu" ? "રિવ્યૂ" : "Reviews"} ({bookings.filter(item => item.review).length})</button>
+        <button type="button" style={pillStyle(activeTab === "reviews")} onClick={() => setActiveTab("reviews")}>{language === "hi" ? "à¤°à¤¿à¤µà¥à¤¯à¥‚" : language === "gu" ? "àª°àª¿àªµà«àª¯à«‚" : "Reviews"} ({bookings.filter(item => item.review).length})</button>
       </div>
 
       {activeTab === "reviews" ? (
@@ -6046,12 +6185,12 @@ function ServiceModeration({ services = [], bookings = [], onModerateReview = ()
           {bookings.filter(item => item.review).length ? bookings.filter(item => item.review).map(item => (
             <article key={item.id} style={{ padding: 14, border: "1px solid var(--border, #e5ece9)", borderRadius: 12, opacity: item.review.hidden ? 0.7 : 1 }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
-                <div><strong>{item.title || "Service"}</strong><div style={{ color: "var(--muted, #758780)", fontSize: 12, marginTop: 4 }}>{item.review.customer || item.customer} → {item.provider}</div></div>
-                <strong style={{ color: "#d69b16" }}>{"★".repeat(Number(item.review.rating || 0))}{"☆".repeat(5 - Number(item.review.rating || 0))}</strong>
+                <div><strong>{item.title || "Service"}</strong><div style={{ color: "var(--muted, #758780)", fontSize: 12, marginTop: 4 }}>{item.review.customer || item.customer} â†’ {item.provider}</div></div>
+                <strong style={{ color: "#d69b16" }}>{"â˜…".repeat(Number(item.review.rating || 0))}{"â˜†".repeat(5 - Number(item.review.rating || 0))}</strong>
               </div>
               <p style={{ margin: "10px 0", lineHeight: 1.6 }}>{item.review.description}</p>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-                <small style={{ color: "var(--muted, #758780)" }}>{item.review.hidden ? "Hidden" : "Visible"} · {item.review.createdAt ? new Date(item.review.createdAt).toLocaleDateString("en-IN") : ""}</small>
+                <small style={{ color: "var(--muted, #758780)" }}>{item.review.hidden ? "Hidden" : "Visible"} Â· {item.review.createdAt ? new Date(item.review.createdAt).toLocaleDateString("en-IN") : ""}</small>
                 <button type="button" style={buttonStyle} onClick={() => onModerateReview(item.id, !item.review.hidden)}>{item.review.hidden ? "Restore review" : "Hide review"}</button>
               </div>
             </article>
@@ -6061,7 +6200,7 @@ function ServiceModeration({ services = [], bookings = [], onModerateReview = ()
         <div className="table-card" style={{ padding: 20 }}>
           {activity.length ? activity.map(item => (
             <div key={item.id} style={{ display: "flex", justifyContent: "space-between", gap: 16, padding: "14px 0", borderBottom: "1px solid var(--border, #e7ece9)", flexWrap: "wrap" }}>
-              <div><strong>{item.message}</strong><div style={{ color: "var(--muted, #758780)", fontSize: 12, marginTop: 5 }}>{item.service} · {item.provider}</div></div>
+              <div><strong>{item.message}</strong><div style={{ color: "var(--muted, #758780)", fontSize: 12, marginTop: 5 }}>{item.service} Â· {item.provider}</div></div>
               <small style={{ color: "var(--muted, #758780)" }}>{new Date(item.createdAt).toLocaleString(language === "hi" ? "hi-IN" : language === "gu" ? "gu-IN" : "en-IN")}</small>
             </div>
           )) : <div className="empty-state"><Activity size={26}/><p>{tx.noActivity}</p></div>}
@@ -6084,8 +6223,8 @@ function ServiceModeration({ services = [], bookings = [], onModerateReview = ()
                   const status = getStatus(item);
                   const statusLabel = status === "hidden" ? tx.hiddenLabel : status === "pending" || status === "pending review" || status === "requested" ? tx.pendingLabel : status === "rejected" ? tx.rejectedLabel : tx.approved;
                   return <div key={item.id} style={{ display: "grid", gridTemplateColumns: "1.4fr 1.15fr .8fr .7fr .8fr 1.3fr", gap: 14, alignItems: "center", padding: "15px 18px", borderTop: "1px solid var(--border, #e7ece9)", fontSize: 13 }}>
-                    <div><strong>{item.title || "Untitled service"}</strong><div style={{ color: "var(--muted, #758780)", fontSize: 11, marginTop: 4 }}>{item.category || "—"}</div></div>
-                    <span>{item.provider || "—"}</span><span>{item.city || "—"}</span><span>{money(item.price)}</span>
+                    <div><strong>{item.title || "Untitled service"}</strong><div style={{ color: "var(--muted, #758780)", fontSize: 11, marginTop: 4 }}>{item.category || "â€”"}</div></div>
+                    <span>{item.provider || "â€”"}</span><span>{item.city || "â€”"}</span><span>{money(item.price)}</span>
                     <span style={{ display: "inline-flex", width: "fit-content", padding: "6px 10px", borderRadius: 99, background: status === "hidden" || status === "rejected" ? "#fcebea" : status === "pending" ? "#fff4dc" : "#e7f5ef", color: status === "hidden" || status === "rejected" ? "#b54740" : status === "pending" ? "#986b16" : "#087f68", fontWeight: 800, fontSize: 11 }}>{statusLabel}</span>
                     <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
                       <button type="button" style={buttonStyle} onClick={() => setSelectedService(item)}>{tx.view}</button>
@@ -6169,25 +6308,25 @@ function ServiceModeration({ services = [], bookings = [], onModerateReview = ()
                   fontSize: 22,
                   lineHeight: 1
                 }}
-              >×</button>
+              >Ã—</button>
             </div>
 
             <div style={{ padding: 22, display: "grid", gap: 17 }}>
               <div>
                 <h3 style={{ margin: "0 0 5px", fontSize: 19 }}>{selectedService.title || "Untitled service"}</h3>
-                <span style={{ color: "var(--muted, #758780)" }}>{selectedService.category || "—"}</span>
+                <span style={{ color: "var(--muted, #758780)" }}>{selectedService.category || "â€”"}</span>
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 16 }}>
-                <div><small style={{ color: "var(--muted, #758780)" }}>{tx.provider}</small><div><strong>{selectedService.provider || "—"}</strong></div></div>
-                <div><small style={{ color: "var(--muted, #758780)" }}>{tx.city}</small><div><strong>{selectedService.city || "—"}</strong></div></div>
+                <div><small style={{ color: "var(--muted, #758780)" }}>{tx.provider}</small><div><strong>{selectedService.provider || "â€”"}</strong></div></div>
+                <div><small style={{ color: "var(--muted, #758780)" }}>{tx.city}</small><div><strong>{selectedService.city || "â€”"}</strong></div></div>
                 <div><small style={{ color: "var(--muted, #758780)" }}>{tx.price}</small><div><strong>{money(selectedService.price)}</strong></div></div>
                 <div><small style={{ color: "var(--muted, #758780)" }}>{tx.status}</small><div><strong>{getStatus(selectedService)}</strong></div></div>
               </div>
 
               <div>
                 <small style={{ color: "var(--muted, #758780)" }}>{tx.description}</small>
-                <p style={{ margin: "5px 0 0", lineHeight: 1.65 }}>{selectedService.description || "—"}</p>
+                <p style={{ margin: "5px 0 0", lineHeight: 1.65 }}>{selectedService.description || "â€”"}</p>
               </div>
 
               {selectedService.createdAt && (
@@ -6234,30 +6373,30 @@ function PostModeration({ posts, onRemove, onRestore }) {
       confirm: "Are you sure you want to remove this post?"
     },
     hi: {
-      title: "कम्युनिटी पोस्ट मॉडरेशन",
-      intro: "कम्युनिटी पोस्ट देखें और अनुचित पोस्ट को मैनेज करें।",
-      search: "लेखक या पोस्ट से खोजें...",
-      author: "लेखक",
-      content: "पोस्ट",
-      date: "तारीख",
-      action: "एक्शन",
-      remove: "पोस्ट हटाएँ",
-      restore: "पोस्ट वापस लाएँ",
-      empty: "कोई पोस्ट नहीं मिली।",
-      confirm: "क्या आप इस पोस्ट को हटाना चाहते हैं?"
+      title: "à¤•à¤®à¥à¤¯à¥à¤¨à¤¿à¤Ÿà¥€ à¤ªà¥‹à¤¸à¥à¤Ÿ à¤®à¥‰à¤¡à¤°à¥‡à¤¶à¤¨",
+      intro: "à¤•à¤®à¥à¤¯à¥à¤¨à¤¿à¤Ÿà¥€ à¤ªà¥‹à¤¸à¥à¤Ÿ à¤¦à¥‡à¤–à¥‡à¤‚ à¤”à¤° à¤…à¤¨à¥à¤šà¤¿à¤¤ à¤ªà¥‹à¤¸à¥à¤Ÿ à¤•à¥‹ à¤®à¥ˆà¤¨à¥‡à¤œ à¤•à¤°à¥‡à¤‚à¥¤",
+      search: "à¤²à¥‡à¤–à¤• à¤¯à¤¾ à¤ªà¥‹à¤¸à¥à¤Ÿ à¤¸à¥‡ à¤–à¥‹à¤œà¥‡à¤‚...",
+      author: "à¤²à¥‡à¤–à¤•",
+      content: "à¤ªà¥‹à¤¸à¥à¤Ÿ",
+      date: "à¤¤à¤¾à¤°à¥€à¤–",
+      action: "à¤à¤•à¥à¤¶à¤¨",
+      remove: "à¤ªà¥‹à¤¸à¥à¤Ÿ à¤¹à¤Ÿà¤¾à¤à¤",
+      restore: "à¤ªà¥‹à¤¸à¥à¤Ÿ à¤µà¤¾à¤ªà¤¸ à¤²à¤¾à¤à¤",
+      empty: "à¤•à¥‹à¤ˆ à¤ªà¥‹à¤¸à¥à¤Ÿ à¤¨à¤¹à¥€à¤‚ à¤®à¤¿à¤²à¥€à¥¤",
+      confirm: "à¤•à¥à¤¯à¤¾ à¤†à¤ª à¤‡à¤¸ à¤ªà¥‹à¤¸à¥à¤Ÿ à¤•à¥‹ à¤¹à¤Ÿà¤¾à¤¨à¤¾ à¤šà¤¾à¤¹à¤¤à¥‡ à¤¹à¥ˆà¤‚?"
     },
     gu: {
-      title: "કમ્યુનિટી પોસ્ટ મૉડરેશન",
-      intro: "કમ્યુનિટી પોસ્ટ તપાસો અને અયોગ્ય પોસ્ટ મેનેજ કરો.",
-      search: "લેખક અથવા પોસ્ટથી શોધો...",
-      author: "લેખક",
-      content: "પોસ્ટ",
-      date: "તારીખ",
-      action: "એક્શન",
-      remove: "પોસ્ટ દૂર કરો",
-      restore: "પોસ્ટ પાછી લાવો",
-      empty: "કોઈ પોસ્ટ મળી નથી.",
-      confirm: "શું તમે આ પોસ્ટ દૂર કરવા માંગો છો?"
+      title: "àª•àª®à«àª¯à«àª¨àª¿àªŸà«€ àªªà«‹àª¸à«àªŸ àª®à«‰àª¡àª°à«‡àª¶àª¨",
+      intro: "àª•àª®à«àª¯à«àª¨àª¿àªŸà«€ àªªà«‹àª¸à«àªŸ àª¤àªªàª¾àª¸à«‹ àª…àª¨à«‡ àª…àª¯à«‹àª—à«àª¯ àªªà«‹àª¸à«àªŸ àª®à«‡àª¨à«‡àªœ àª•àª°à«‹.",
+      search: "àª²à«‡àª–àª• àª…àª¥àªµàª¾ àªªà«‹àª¸à«àªŸàª¥à«€ àª¶à«‹àª§à«‹...",
+      author: "àª²à«‡àª–àª•",
+      content: "àªªà«‹àª¸à«àªŸ",
+      date: "àª¤àª¾àª°à«€àª–",
+      action: "àªàª•à«àª¶àª¨",
+      remove: "àªªà«‹àª¸à«àªŸ àª¦à«‚àª° àª•àª°à«‹",
+      restore: "àªªà«‹àª¸à«àªŸ àªªàª¾àª›à«€ àª²àª¾àªµà«‹",
+      empty: "àª•à«‹àªˆ àªªà«‹àª¸à«àªŸ àª®àª³à«€ àª¨àª¥à«€.",
+      confirm: "àª¶à«àª‚ àª¤àª®à«‡ àª† àªªà«‹àª¸à«àªŸ àª¦à«‚àª° àª•àª°àªµàª¾ àª®àª¾àª‚àª—à«‹ àª›à«‹?"
     }
   };
 
@@ -6306,7 +6445,7 @@ function PostModeration({ posts, onRemove, onRestore }) {
             <span>
               {post.createdAt
                 ? new Date(post.createdAt).toLocaleDateString("en-IN")
-                : "—"}
+                : "â€”"}
             </span>
 
             {post.moderationRemoved ? (
@@ -6476,9 +6615,9 @@ function MessagesPage({ users = [], currentUser, onOpenProfile = () => {} }) {
             <div className="messages-chat-actions"><button type="button" title="Voice call (coming soon)" onClick={() => window.alert("Voice calling will be available in a future update.")}><Phone size={18}/></button><button type="button" title="Video call (coming soon)" onClick={() => window.alert("Video calling will be available in a future update.")}><Video size={18}/></button><button type="button" title="Delete conversation" onClick={deleteThread}><MoreHorizontal size={20}/></button></div>
           </header>
           <div className="messages-chat-body">
-            <div className="messages-profile-intro"><span className="messages-avatar messages-avatar-large">{photoOf(activePerson) ? <img src={photoOf(activePerson)} alt=""/> : displayName(activePerson).slice(0,1).toUpperCase()}</span><strong>{displayName(activePerson)}</strong><small>@{activePerson.username || "member"} · ApanaSphere</small><button type="button" onClick={() => onOpenProfile(activePerson.id)}>View profile</button></div>
+            <div className="messages-profile-intro"><span className="messages-avatar messages-avatar-large">{photoOf(activePerson) ? <img src={photoOf(activePerson)} alt=""/> : displayName(activePerson).slice(0,1).toUpperCase()}</span><strong>{displayName(activePerson)}</strong><small>@{activePerson.username || "member"} Â· ApanaSphere</small><button type="button" onClick={() => onOpenProfile(activePerson.id)}>View profile</button></div>
             {(activeThread.messages || []).map((message, index) => <div key={message.id} className={`messages-line ${String(message.senderId) === String(currentUser.id) ? "mine" : "theirs"}`}>
-              <div className="messages-bubble">{message.image && <img className="messages-attachment" src={message.image} alt="Shared attachment"/>}{message.text && <p>{message.text}</p>}<small>{formatTime(message.createdAt)}{String(message.senderId) === String(currentUser.id) && <span>{message.seen ? " · Seen" : " · Sent"}</span>}</small></div>
+              <div className="messages-bubble">{message.image && <img className="messages-attachment" src={message.image} alt="Shared attachment"/>}{message.text && <p>{message.text}</p>}<small>{formatTime(message.createdAt)}{String(message.senderId) === String(currentUser.id) && <span>{message.seen ? " Â· Seen" : " Â· Sent"}</span>}</small></div>
             </div>)}
             {!activeThread.messages?.length && <div className="messages-first-hint"><MessageSquareText size={25}/><strong>Say hello to {displayName(activePerson).split(" ")[0]}</strong><span>This is the beginning of your conversation.</span></div>}
           </div>
@@ -6486,7 +6625,7 @@ function MessagesPage({ users = [], currentUser, onOpenProfile = () => {} }) {
             {attachment && <div className="messages-attachment-preview"><img src={attachment} alt="Attachment preview"/><button type="button" onClick={() => setAttachment("")} aria-label="Remove attachment"><X size={15}/></button></div>}
             <label className="messages-attach-button" title="Attach an image"><Paperclip size={19}/><input type="file" accept="image/*" onChange={handleAttachment}/></label>
             <input value={draft} onChange={event => setDraft(event.target.value)} placeholder="Write a message..." aria-label="Write a message" />
-            <button type="button" className="messages-emoji-button" title="Emoji" onClick={() => setDraft(value => `${value}😊`)}><Smile size={19}/></button>
+            <button type="button" className="messages-emoji-button" title="Emoji" onClick={() => setDraft(value => `${value}ðŸ˜Š`)}><Smile size={19}/></button>
             <button type="submit" className="messages-send-button" disabled={!draft.trim() && !attachment} aria-label="Send message"><Send size={18}/></button>
           </form>
         </> : <div className="messages-welcome"><div className="messages-welcome-icon"><MessageSquareText size={34}/></div><h2>Your messages</h2><p>Send a message to start a conversation and build connections.</p><button type="button" className="primary-button" onClick={() => setShowNewMessage(true)}> <UserRoundPlus size={17}/> New message</button></div>}
@@ -6607,7 +6746,7 @@ function LivePage({ currentUser }) {
           </select>
           <div className="live-info-row"><UsersRound size={17}/><span><strong>Audience</strong><small>{privacy === "public" ? "Public session" : "Followers only"}</small></span></div>
           <div className="live-info-row"><Camera size={17}/><span><strong>Camera & microphone</strong><small>Browser permission required</small></span></div>
-          <div className="live-preview-warning"><Info size={17}/><p><strong>Frontend preview only</strong> — this currently opens your camera on this device. Other users cannot watch yet. Real multi-user broadcasting, comments and live notifications require a streaming service and Django backend integration.</p></div>
+          <div className="live-preview-warning"><Info size={17}/><p><strong>Frontend preview only</strong> â€” this currently opens your camera on this device. Other users cannot watch yet. Real multi-user broadcasting, comments and live notifications require a streaming service and Django backend integration.</p></div>
         </aside>
       </div>
     </section>
@@ -6657,4 +6796,5 @@ function Modal({ title, onClose, children }) {
     </div>
   );
 }
+
 

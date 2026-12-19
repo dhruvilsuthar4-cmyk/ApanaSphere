@@ -1,10 +1,15 @@
 
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
+from PIL import Image, UnidentifiedImageError
+from io import BytesIO
 
 from .models import Post, Like, Comment, Follow, SavedPost
 
 User = get_user_model()
+
+MAX_IMAGE_SIZE = 5 * 1024 * 1024
+ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP"}
 
 
 class SocialUserSerializer(serializers.ModelSerializer):
@@ -36,15 +41,47 @@ class PostSerializer(serializers.ModelSerializer):
     def validate_content(self, value):
         return value.strip()
 
+    def validate_image(self, image):
+        if not image:
+            return image
+
+        if image.size > MAX_IMAGE_SIZE:
+            raise serializers.ValidationError(
+                "Image size cannot exceed 5 MB."
+            )
+
+        try:
+            image.seek(0)
+            image_data = image.read()
+            verified_image = Image.open(BytesIO(image_data))
+            verified_image.verify()
+
+            if verified_image.format not in ALLOWED_IMAGE_FORMATS:
+                raise serializers.ValidationError(
+                    "Only JPG, JPEG, PNG and WEBP images are allowed."
+                )
+
+            image.seek(0)
+        except (UnidentifiedImageError, OSError, ValueError):
+            raise serializers.ValidationError(
+                "Invalid or corrupted image file."
+            )
+        finally:
+            image.seek(0)
+
+        return image
+
     def validate(self, attrs):
         post_type = attrs.get(
             "post_type",
             getattr(self.instance, "post_type", Post.PostType.TEXT)
         )
+
         content = attrs.get(
             "content",
             getattr(self.instance, "content", "")
         )
+
         image = attrs.get(
             "image",
             getattr(self.instance, "image", None)
@@ -142,10 +179,7 @@ class CommentSerializer(serializers.ModelSerializer):
                 })
 
             view = self.context.get("view")
-            post_id = (
-                view.kwargs.get("post_id")
-                if view else None
-            )
+            post_id = view.kwargs.get("post_id") if view else None
 
             if post_id is None and self.instance:
                 post_id = self.instance.post_id

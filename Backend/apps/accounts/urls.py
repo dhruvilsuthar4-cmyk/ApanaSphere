@@ -19,6 +19,8 @@ from .password_reset import (
 from .worker_views import (
     WorkerApplicationCreateView,
     MyWorkerApplicationView,
+    AdminWorkerApplicationListView,
+    AdminWorkerApplicationDecisionView,
 )
 
 
@@ -48,5 +50,17 @@ urlpatterns = [
         "worker/my-applications/",
         MyWorkerApplicationView.as_view(),
         name="my_worker_applications",
+    ),
+
+    # Admin Worker Applications
+    path(
+        "worker/admin/applications/",
+        AdminWorkerApplicationListView.as_view(),
+        name="admin_worker_applications",
+    ),
+    path(
+        "worker/admin/applications/<int:pk>/<str:action>/",
+        AdminWorkerApplicationDecisionView.as_view(),
+        name="admin_worker_application_decision",
     ),
 ]

@@ -28,6 +28,10 @@ from .serializers import (
 )
 
 
+# -------------------------------------------------
+# SERVICE CATEGORY APIs
+# -------------------------------------------------
+
 class ServiceCategoryListView(generics.ListAPIView):
     queryset = ServiceCategory.objects.filter(
         is_active=True
@@ -37,7 +41,12 @@ class ServiceCategoryListView(generics.ListAPIView):
     permission_classes = [permissions.AllowAny]
 
 
+# -------------------------------------------------
+# SERVICE LISTING PERMISSIONS
+# -------------------------------------------------
+
 class ServiceListingPermission(permissions.BasePermission):
+
     def has_object_permission(self, request, view, obj):
         if request.method in permissions.SAFE_METHODS:
             return True
@@ -50,6 +59,10 @@ class ServiceListingPermission(permissions.BasePermission):
             )
         )
 
+
+# -------------------------------------------------
+# SERVICE LIST APIs
+# -------------------------------------------------
 
 class ServiceListingListCreateView(generics.ListCreateAPIView):
     serializer_class = ServiceListingSerializer
@@ -79,21 +92,33 @@ class ServiceListingListCreateView(generics.ListCreateAPIView):
         return queryset.filter(public_services)
 
     def perform_create(self, serializer):
-        if not self.request.user.is_worker:
+        user = self.request.user
+
+        if not user.is_active:
+            raise PermissionDenied(
+                "Suspended users cannot create service listings."
+            )
+
+        if not user.is_worker:
             raise PermissionDenied(
                 "Only registered workers can create service listings."
             )
 
         serializer.save(
-            provider=self.request.user,
+            provider=user,
             approval_status=ServiceListing.ApprovalStatus.PENDING,
         )
 
+
+# -------------------------------------------------
+# SERVICE DETAIL / UPDATE / DELETE APIs
+# -------------------------------------------------
 
 class ServiceListingDetailView(
     generics.RetrieveUpdateDestroyAPIView
 ):
     serializer_class = ServiceListingSerializer
+
     permission_classes = [
         permissions.IsAuthenticatedOrReadOnly,
         ServiceListingPermission,
@@ -133,6 +158,24 @@ class ServiceListingDetailView(
 
         serializer.save()
 
+    def perform_destroy(self, instance):
+        """
+        Soft delete:
+        Do not permanently remove a service listing.
+        Mark it inactive and unavailable instead.
+        """
+
+        instance.is_active = False
+        instance.is_available = False
+
+        instance.save(
+            update_fields=[
+                "is_active",
+                "is_available",
+                "updated_at",
+            ]
+        )
+
 
 # -------------------------------------------------
 # SERVICE BOOKING APIs
@@ -159,8 +202,19 @@ class ServiceBookingListCreateView(generics.ListCreateAPIView):
         ).distinct()
 
     def perform_create(self, serializer):
+        user = self.request.user
+
+        if not user.is_active:
+            raise PermissionDenied(
+                "Suspended users cannot create bookings."
+            )
+
         serializer.save()
 
+
+# -------------------------------------------------
+# SERVICE BOOKING DETAIL / STATUS UPDATE
+# -------------------------------------------------
 
 class ServiceBookingDetailView(generics.RetrieveUpdateAPIView):
     serializer_class = ServiceBookingSerializer
@@ -222,6 +276,7 @@ class ServiceBookingDetailView(generics.RetrieveUpdateAPIView):
                 })
 
             booking.status = ServiceBooking.BookingStatus.CANCELLED
+
             booking.cancellation_reason = request.data.get(
                 "cancellation_reason", ""
             )
@@ -285,6 +340,7 @@ class ServiceBookingDetailView(generics.RetrieveUpdateAPIView):
                         recipient_list=[customer_email],
                         fail_silently=False,
                     )
+
                 except Exception:
                     raise ValidationError({
                         "email": (
@@ -300,9 +356,11 @@ class ServiceBookingDetailView(generics.RetrieveUpdateAPIView):
                     })
 
                 booking.completion_otp_hash = make_password(otp)
+
                 booking.completion_otp_expires_at = (
                     timezone.now() + timedelta(minutes=10)
                 )
+
                 booking.completion_otp_attempts = 0
                 booking.completion_otp_verified_at = None
 
@@ -344,6 +402,7 @@ class ServiceBookingVerifyCompletionOTPView(APIView):
                     .select_related("service")
                     .get(pk=pk)
                 )
+
             except ServiceBooking.DoesNotExist:
                 raise NotFound("Booking not found.")
 
@@ -441,6 +500,7 @@ class ServiceBookingCompleteView(APIView):
                     .select_related("service")
                     .get(pk=pk)
                 )
+
             except ServiceBooking.DoesNotExist:
                 raise NotFound("Booking not found.")
 
